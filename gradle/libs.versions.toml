@@ -38,13 +38,6 @@ navigation = "2.10.2"
 tvMaterial = "1.1.0"
 materialIconsCore = "1.7.8"
 coil = "3.6.3"
-# Windows desktop app (:desktop): Compose Multiplatform for the UI, vlcj (GPL-3.0) drives an
-# installed VLC for video. tdl-coroutines' JVM build carries TDLib for Windows, macOS and Linux.
-composeMultiplatform = "1.12.2"
-vlcj = "4.12.1"
-# Material 3 and icons for Compose Multiplatform 1.12 (the versions its Gradle plugin maps to).
-cmpMaterial3 = "1.9.0"
-cmpMaterialIcons = "1.7.3"
 
 [libraries]
 kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "coroutines" }
@@ -117,11 +110,6 @@ libtorrent4j-android-arm = { group = "org.libtorrent4j", name = "libtorrent4j-an
 libtorrent4j-android-amd64 = { group = "org.libtorrent4j", name = "libtorrent4j-android-x86_64", version.ref = "libtorrent4j" }
 libtorrent4j-android-x86 = { group = "org.libtorrent4j", name = "libtorrent4j-android-x86", version.ref = "libtorrent4j" }
 libtorrent4j-linux = { group = "org.libtorrent4j", name = "libtorrent4j-linux", version.ref = "libtorrent4j" }
-vlcj = { group = "uk.co.caprica", name = "vlcj", version.ref = "vlcj" }
-cmp-material3 = { group = "org.jetbrains.compose.material3", name = "material3", version.ref = "cmpMaterial3" }
-cmp-material-icons-extended = { group = "org.jetbrains.compose.material", name = "material-icons-extended", version.ref = "cmpMaterialIcons" }
-cmp-ui-test-junit4 = { group = "org.jetbrains.compose.ui", name = "ui-test-junit4", version.ref = "composeMultiplatform" }
-kotlinx-coroutines-swing = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-swing", version.ref = "coroutines" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
@@ -132,4 +120,3 @@ kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", versi
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 hilt = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }
 room = { id = "androidx.room", version.ref = "room" }
-compose-multiplatform = { id = "org.jetbrains.compose", version.ref = "composeMultiplatform" }
