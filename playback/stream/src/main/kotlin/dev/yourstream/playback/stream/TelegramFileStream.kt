@@ -90,6 +90,8 @@ class TelegramFileStream internal constructor(
         session.directReads.addAndGet(reader.directReads)
         session.partReads.addAndGet(reader.partReads)
         reader.close()
-        session.openStreams.decrementAndGet()
+        if (session.openStreams.decrementAndGet() == 0 && session.releasePending.get()) {
+            session.onLastStreamClosed()
+        }
     }
 }

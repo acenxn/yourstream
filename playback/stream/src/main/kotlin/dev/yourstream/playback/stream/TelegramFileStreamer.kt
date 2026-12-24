@@ -16,6 +16,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
@@ -30,7 +31,7 @@ fun interface Ticker { fun nanos(): Long; companion object { val System = Ticker
  */
 class TelegramFileStreamer(
     private val repo: TelegramFileRepository,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
     val config: StreamingConfig = StreamingConfig(),
     private val logger: Logger = NoOpLogger,
     private val ticker: Ticker = Ticker.System,
@@ -72,6 +73,7 @@ class TelegramFileStreamer(
         session.checkAvailable()
         val size = session.size
         if (size >= 0 && position > size) throw TelegramStreamException.OutOfRange(fileId, position, size)
+        session.releasePending.set(false)
         session.opened.incrementAndGet()
         session.openStreams.incrementAndGet()
         return TelegramFileStream(session, position)
@@ -113,18 +115,37 @@ class TelegramFileStreamer(
 
     /**
      * Playback of [fileId] ended (player released / switched media): stop its download and let the
-     * cache decide whether to keep the partial copy.
+     * cache decide whether to keep the partial copy. If a reader stream is still closing on the
+     * player's loader thread, defers eviction/cancellation until that stream finishes closing.
      */
     suspend fun release(fileId: Int, cancelDownload: Boolean = true) {
         val session = sessions[fileId] ?: return
+        session.cancelOnRelease = cancelDownload
+        session.releasePending.set(true)
         if (session.openStreams.get() > 0) return
-        if (!sessions.remove(fileId, session)) return
-        if (cancelDownload && !session.file.isDownloadingCompleted) repo.cancelDownload(fileId)
+        finishRelease(session)
+    }
+
+    private suspend fun finishRelease(session: FileSession) {
+        if (!session.releasePending.compareAndSet(true, false)) return
+        if (session.openStreams.get() > 0) {
+            session.releasePending.set(true)
+            return
+        }
+        if (!sessions.remove(session.fileId, session)) return
+        if (session.cancelOnRelease && !session.file.isDownloadingCompleted) repo.cancelDownload(session.fileId)
         cache?.recordAndTrim(session.file, session.wasCompleteAtStart, activeFileIds = sessions.keys)
     }
 
     /** One file's shared state: latest Telegram file info, download window, counters. */
     inner class FileSession(initial: TelegramFile, initialReadAhead: Long) {
+        internal val releasePending = AtomicBoolean(false)
+        @Volatile internal var cancelOnRelease: Boolean = true
+
+        internal fun onLastStreamClosed() {
+            scope.launch { runCatching { finishRelease(this@FileSession) } }
+        }
+
         /** Upper bound of the download window (set by adaptive buffering). */
         @Volatile var readAhead: Long = initialReadAhead
         /**
