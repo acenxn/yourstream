@@ -1,4 +1,11 @@
-## YourStream: first release
+## What's new in 0.16.0
+
+- **Playback & streaming reliability:** fixed low-RAM / high-bitrate buffering crashes, network-switch bandwidth drops, prefetch races, split/local next-episode prefetching, offline download deletion, Hindi (`.hi.srt`) & Arabic/Cyrillic subtitle detection, and torrent piece leaks / mutex stalls.
+- **Player & UI fixes:** fixed swipe-to-seek and hold-for-2x-speed gestures, torrent stream playback navigation, episode-switch fullscreen/orientation/PiP transitions, player retry recovery, 30 s Home "For You" cold-start delay, Android TV controls and tablet/nav insets, and TalkBack switch accessibility.
+- **Telegram, indexing & library:** prevented live updates from stalling TDLib streaming, added global `FLOOD_WAIT` backoff, fixed premature backfill stops, fixed `DD`/`AAC` title corruption and FTS combining-mark crashes, preserved user/metadata titles during library sync, and hardened local folder & database recovery.
+- **Security, privacy & updater:** complete sign-out data wipe across all caches and search history, redacted add-on/debrid tokens in logs, blocked LAN/tokenized poster proxy leaks, hardened add-on manifest and URL validation, prevented silent progress-sync overwrites, moved APK install I/O off the main thread, and added `POST_NOTIFICATIONS` for Android 13+ media controls.
+
+## YourStream
 
 Your Telegram videos and the files on your device, as one private movie and series library, for
 **Android** (phones, tablets, Android TV). Videos stream straight from Telegram while
