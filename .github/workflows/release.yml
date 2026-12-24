@@ -33,6 +33,10 @@ on:
         description: 'Only promote the existing release "version" (a pre-release) to latest: nothing is built'
         type: boolean
         default: false
+      unsigned:
+        description: 'Test build signed with debug key (no keystore/Telegram secrets required; always published as pre-release)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -82,6 +86,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Release signing key
+        if: github.event_name != 'workflow_dispatch' || inputs.unsigned != true
         env:
           KEYSTORE: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
         run: |
@@ -115,8 +120,9 @@ jobs:
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
           # R8 only when chosen in "Run workflow" (tag pushes build without it).
           MINIFY: ${{ inputs.minify == true && 'true' || 'false' }}
+          UNSIGNED: ${{ github.event_name == 'workflow_dispatch' && inputs.unsigned == true && 'true' || 'false' }}
         run: |
-          if [ -z "$TELEGRAM_API_ID" ] || [ -z "$TELEGRAM_API_HASH" ]; then
+          if [ "$UNSIGNED" != "true" ] && { [ -z "$TELEGRAM_API_ID" ] || [ -z "$TELEGRAM_API_HASH" ]; }; then
             echo "::error::Set the repository secrets TELEGRAM_API_ID and TELEGRAM_API_HASH (my.telegram.org -> API development tools)"
             exit 1
           fi
@@ -136,6 +142,7 @@ jobs:
           ls -la dist dist-abi
 
       - name: Check the signing certificate
+        if: github.event_name != 'workflow_dispatch' || inputs.unsigned != true
         run: |
           APKSIGNER="$ANDROID_HOME/build-tools/37.0.0/apksigner"
           for apk in dist/*.apk dist-abi/*.apk; do
@@ -147,6 +154,7 @@ jobs:
           echo "OK: every APK is signed with the release key"
 
       - name: Check that the Telegram credentials are built in
+        if: github.event_name != 'workflow_dispatch' || inputs.unsigned != true
         run: |
           CONFIG=app/build/generated/source/buildConfig/release/dev/yourstream/BuildConfig.java
           if grep -q 'TELEGRAM_API_ID = 0;' "$CONFIG" || grep -q 'TELEGRAM_API_HASH = "";' "$CONFIG"; then
@@ -158,7 +166,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           # The in-app updater reads /releases/latest, which never returns a pre-release.
-          PRERELEASE: ${{ inputs.prerelease == true && '--prerelease' || '' }}
+          PRERELEASE: ${{ (inputs.prerelease == true || inputs.unsigned == true) && '--prerelease' || '' }}
         run: |
           # The universal APK ("-universal", any device) goes up first: updaters before 0.8 take the
           # first .apk they see; later ones take it when no per-CPU APK fits the device.
