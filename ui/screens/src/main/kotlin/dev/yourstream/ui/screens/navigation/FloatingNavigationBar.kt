@@ -115,7 +115,7 @@ fun FloatingNavigationBar(
             if (selected >= 0) {
                 // One capsule that slides to the chosen tab.
                 val x by animateDpAsState(tab * selected, if (reduced) snap() else spring(dampingRatio = 0.8f, stiffness = 380f), label = "bar-capsule")
-                Box(Modifier.offset(x = x).width(tab).fillMaxHeight().clip(RoundedCornerShape(30.dp))
+                Box(Modifier.graphicsLayer { translationX = x.toPx() }.width(tab).fillMaxHeight().clip(RoundedCornerShape(30.dp))
                     .background(if (dark) Color.White.copy(alpha = 0.16f) else c.onSurface.copy(alpha = 0.09f)).testTag("nav:capsule"))
             }
             Row(Modifier.fillMaxSize().selectableGroup(), verticalAlignment = Alignment.CenterVertically) {

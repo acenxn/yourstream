@@ -163,5 +163,29 @@ class ProgressSyncTest {
         assertTrue(cloud.docs.isEmpty())
         assertFalse(phone.settings.enabled)
         assertNull(phone.settings.key)
+        assertNull(phone.settings.lastSyncAt)
+        assertNull(phone.settings.lastFrom)
+    }
+
+    @Test
+    fun unreadableRemoteSnapshotFailsWithoutOverwritingSavedMessages() = runBlocking {
+        phone.sync.enable("secret".toCharArray())
+        val original = cloud.docs.single().first
+        // Simulate a newer/corrupted snapshot format in Saved Messages.
+        cloud.docs[0] = original to "not-a-valid-snapshot".toByteArray()
+
+        val status = phone.sync.syncNow()
+        assertEquals(SyncProblem.FAILED, status.problem)
+        assertEquals(1, cloud.docs.size)
+        assertEquals("not-a-valid-snapshot", cloud.docs.single().second.decodeToString(), "existing snapshot must not be overwritten")
+    }
+
+    @Test
+    fun missingUnwrappedKeySurfacesVisibleProblem() = runBlocking {
+        phone.settings.enabled = true
+        phone.settings.key = null
+        val status = phone.sync.syncNow()
+        assertEquals(SyncProblem.FAILED, status.problem)
+        assertEquals(SyncProblem.FAILED, phone.sync.status.value.problem)
     }
 }

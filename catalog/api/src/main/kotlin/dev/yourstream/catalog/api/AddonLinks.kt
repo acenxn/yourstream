@@ -9,7 +9,7 @@ object AddonLinks {
      */
     fun isLocalHttp(url: String): Boolean {
         if (!url.startsWith("http://", ignoreCase = true)) return false
-        val authority = url.substring(7).substringBefore('/').substringBefore('?').substringAfterLast('@')
+        val authority = url.substring(7).substringBefore('/').substringBefore('?').substringBefore('#').substringBefore('\\').substringAfterLast('@')
         val host = (if (authority.startsWith("[")) authority.substringBefore(']').removePrefix("[") else authority.substringBefore(':')).lowercase()
         if (host == "localhost" || host == "::1" || host.endsWith(".local") || host.endsWith(".lan") || host.endsWith(".home.arpa")) return true
         val p = host.split('.').map { it.toIntOrNull() ?: return false }

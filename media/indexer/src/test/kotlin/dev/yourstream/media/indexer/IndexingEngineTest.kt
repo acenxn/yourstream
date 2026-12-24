@@ -273,4 +273,47 @@ class IndexingEngineTest {
         assertTrue(env.telegram.calls.isEmpty())
         assertFalse(env.store.isEnabled(chat))
     }
+
+    @Test
+    fun replacingCanonicalFileDissolvesAndRegroupsDependents() = runTest {
+        val other = 200L
+        env.enable(chat); env.enable(other)
+        env.telegram.add(mediaMessage(chat, 1, "Vikram.2022.1080p.mkv", size = 3_000_000, uniqueId = "same-upload"))
+        env.telegram.add(mediaMessage(other, 5, "Vikram.2022.1080p.mkv", size = 3_000_000, uniqueId = "same-upload"))
+        env.telegram.add(mediaMessage(other, 6, "Vikram.2022.1080p.mkv", size = 3_000_000, uniqueId = "same-upload"))
+        env.engine.run(chat, IndexMode.INCREMENTAL, 5.minutes)
+        env.engine.run(other, IndexMode.INCREMENTAL, 5.minutes)
+
+        val canonicalId = env.db.mediaDao().findKey(chat, 1)!!.id
+        val dep1 = env.db.mediaDao().findKey(other, 6)!!.id
+        val dep2 = env.db.mediaDao().findKey(other, 5)!!.id
+        assertEquals(canonicalId, env.repository.getMedia(dep1)!!.canonicalMediaId)
+        assertEquals(canonicalId, env.repository.getMedia(dep2)!!.canonicalMediaId)
+
+        // Replace message 1 with an unrelated file: dependents must be dissolved and re-grouped under dep1 (oldest survivor).
+        env.telegram.add(mediaMessage(chat, 1, "Different.Movie.2024.mkv", size = 4_000_000, uniqueId = "brand-new"))
+        env.engine.run(chat, IndexMode.VERIFY, 5.minutes)
+
+        assertNull(env.repository.getMedia(canonicalId)!!.canonicalMediaId)
+        assertNull(env.repository.getMedia(dep1)!!.canonicalMediaId)
+        assertEquals(dep1, env.repository.getMedia(dep2)!!.canonicalMediaId)
+        assertEquals(DuplicateKind.EXACT, env.repository.getMedia(dep2)!!.duplicateKind)
+    }
+
+    @Test
+    fun updateDownloadPersistsPathOnlyChanges() = runTest {
+        env.enable(chat)
+        val msg = mediaMessage(chat, 10, "Movie.2020.mkv", size = 1_000)
+        env.telegram.add(msg)
+        env.engine.run(chat, IndexMode.INCREMENTAL, 5.minutes)
+
+        val base = msg.media.file.copy(isDownloadingCompleted = true, downloadedSize = 1_000, localPath = "/cache/a.mkv")
+        env.store.updateDownload(base)
+        val id = env.db.mediaDao().findKey(chat, 10)!!.id
+        assertEquals("/cache/a.mkv", env.repository.getMedia(id)!!.localPath)
+
+        // Same state and downloadedSize, different localPath: must still update.
+        env.store.updateDownload(base.copy(localPath = "/cache/b.mkv"))
+        assertEquals("/cache/b.mkv", env.repository.getMedia(id)!!.localPath)
+    }
 }

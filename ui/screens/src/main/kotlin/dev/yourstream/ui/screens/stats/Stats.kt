@@ -150,6 +150,7 @@ private fun Tile(label: String, value: String, detail: String, tag: String, modi
 /** Last 14 days as bars, today on the right. Described in words for screen readers. */
 @Composable
 private fun Daily(s: WatchStats) {
+    if (s.daily.isEmpty()) return
     val max = s.daily.maxOf { it.watchedMs }.coerceAtLeast(1)
     val primary = MaterialTheme.colorScheme.primary
     val track = MaterialTheme.colorScheme.surfaceVariant

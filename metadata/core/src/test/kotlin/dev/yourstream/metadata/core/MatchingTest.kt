@@ -137,4 +137,21 @@ class MatchingTest {
         assertEquals(MatchDecision.FAILED, m.decision, "do not record 'no match' because the network was down")
         assertTrue(m.error != null)
     }
+
+    @Test
+    fun zeroPopularityRivalDoesNotPenalisePopularCandidate() = runTest {
+        tmdb.add("Doraemon", 2005, MetadataType.SERIES, language = "ja", popularity = 80.0)
+        tmdb.add("Doraemon", 1973, MetadataType.SERIES, language = "ja", popularity = 0.0)
+        val m = match("Doraemon", type = MetadataType.SERIES)
+        assertEquals(MatchDecision.ACCEPTED, m.decision)
+        assertEquals(0.0, m.best!!.breakdown.ambiguityPenalty, "zero-popularity obscure rival must not penalise")
+        assertEquals(2005, m.best!!.candidate.year)
+    }
+
+    @Test
+    fun emptyInputTitlesReturnNoMatchWithoutThrowing() = runTest {
+        val m = matcher.match(MatchInput(emptyList(), 2024, MetadataType.MOVIE))
+        assertEquals(MatchDecision.NO_MATCH, m.decision)
+        assertNull(m.best)
+    }
 }

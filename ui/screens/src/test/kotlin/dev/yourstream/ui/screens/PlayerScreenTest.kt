@@ -303,4 +303,49 @@ class PlayerScreenTest {
         assertEquals(play.center.y, ring.center.y, 1f)
         kotlin.test.assertTrue(ring.width > play.width, "the ring is outside the button")
     }
+
+    @Test
+    fun lockedPlayerBlocksHardwareAndMediaKeys() {
+        show(WindowLayout.COMPACT)
+        compose.onNodeWithTag("player-lock").performClick()
+        compose.onNodeWithTag("player-locked").assertExists()
+        actions.clear()
+        played.clear()
+        compose.onNodeWithTag("player").performKeyInput {
+            pressKey(Key.MediaPlayPause)
+            pressKey(Key.Spacebar)
+            pressKey(Key.MediaFastForward)
+            pressKey(Key.MediaNext)
+            pressKey(Key.DirectionRight)
+        }
+        assertTrue(actions.isEmpty(), "locked player must ignore media/playback keys")
+        assertTrue(played.isEmpty(), "locked player must ignore skip keys")
+    }
+
+    @Test
+    fun resumeChipTimerSurvivesControlsAutoHide() {
+        compose.mainClock.autoAdvance = false
+        state = base.copy(isPlaying = true, resumedFromMs = 120_000)
+        show(WindowLayout.COMPACT)
+        compose.mainClock.advanceTimeByFrame()
+        // Controls auto-hide at 3 s, but the 10 s resume timer keeps running.
+        compose.mainClock.advanceTimeBy(4_000)
+        compose.onNodeWithTag("play-pause").assertDoesNotExist()
+        assertTrue(PlayerAction.DismissResume !in actions)
+        compose.mainClock.advanceTimeBy(7_000)
+        assertTrue(PlayerAction.DismissResume in actions)
+    }
+
+    @Test
+    fun overlappingPlayersPreservePipEligibility() {
+        val ownerA = Any()
+        val ownerB = Any()
+        dev.yourstream.ui.screens.player.PictureInPicture.setEligible(ownerA, true)
+        assertTrue(dev.yourstream.ui.screens.player.PictureInPicture.eligible.value)
+        dev.yourstream.ui.screens.player.PictureInPicture.setEligible(ownerB, true)
+        dev.yourstream.ui.screens.player.PictureInPicture.clearEligible(ownerA)
+        assertTrue(dev.yourstream.ui.screens.player.PictureInPicture.eligible.value, "incoming player keeps PiP eligible after outgoing disposes")
+        dev.yourstream.ui.screens.player.PictureInPicture.clearEligible(ownerB)
+        assertTrue(!dev.yourstream.ui.screens.player.PictureInPicture.eligible.value)
+    }
 }

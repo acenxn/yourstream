@@ -243,7 +243,10 @@ class FakeTelegramClient : TelegramClient {
         return file(fileId).copy(isDownloadingActive = true).ok()
     }
 
-    override suspend fun cancelDownloadFile(fileId: Int): AppResult<Unit> = Unit.ok()
+    override suspend fun cancelDownloadFile(fileId: Int): AppResult<Unit> {
+        calls += "cancelDownloadFile:$fileId"
+        return Unit.ok()
+    }
 
     override suspend fun getFileDownloadedPrefixSize(fileId: Int, offset: Long): AppResult<Long> {
         calls += "getFileDownloadedPrefixSize:$fileId:$offset"

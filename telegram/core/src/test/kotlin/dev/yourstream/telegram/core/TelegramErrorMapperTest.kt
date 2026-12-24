@@ -13,6 +13,8 @@ class TelegramErrorMapperTest {
         assertEquals(AppError.RateLimited(37), TelegramErrorMapper.map(429, "Too Many Requests: retry after 37"))
         assertEquals(AppError.RateLimited(5), TelegramErrorMapper.map(420, "FLOOD_WAIT_5"))
         assertEquals(AppError.RateLimited(0), TelegramErrorMapper.map(429, "Too Many Requests"))
+        assertEquals(AppError.RateLimited(Int.MAX_VALUE), TelegramErrorMapper.map(429, "Too Many Requests: retry after 999999999999"))
+        assertEquals(AppError.RateLimited(Int.MAX_VALUE), TelegramErrorMapper.map(420, "FLOOD_WAIT_999999999999"))
     }
 
     @Test

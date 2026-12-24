@@ -44,13 +44,15 @@ class RotatingFileLog(
         }
     }
 
+    private val writeLock = Any()
+
     /** Writes now on the calling thread (crash handler: the process is about to die). */
     fun appendNow(text: String) {
         flush()
         write(Redactor.redact(text).trimEnd() + "\n")
     }
 
-    private fun write(text: String) {
+    private fun write(text: String) = synchronized(writeLock) {
         try {
             dir.mkdirs()
             val f = current

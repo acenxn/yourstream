@@ -2,6 +2,7 @@ package dev.yourstream.library.data
 
 import dev.yourstream.core.common.Logger
 import dev.yourstream.media.api.MediaIndexListener
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -36,7 +37,13 @@ class LibrarySyncTrigger @Inject constructor(
                 // library rows and every list on screen re-reads them. At most one every 8 s.
                 val wait = last + MIN_INTERVAL_MS - System.currentTimeMillis()
                 if (wait > 0) delay(wait)
-                runCatching { synchronizer.sync() }.onFailure { logger.e("LibrarySync", "sync failed", it) }
+                try {
+                    synchronizer.sync()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    logger.e("LibrarySync", "sync failed", e)
+                }
                 last = System.currentTimeMillis()
             }
         }

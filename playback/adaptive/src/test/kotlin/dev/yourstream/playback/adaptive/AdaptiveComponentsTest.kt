@@ -38,6 +38,7 @@ class BandwidthEstimatorTest {
         val e = BandwidthEstimator()
         repeat(20) { e.addSample(2 * MB, 500_000_000) }
         e.onNetworkChanged()
+        assertTrue((e.estimate() ?: 0L) > 0L, "does not drop to 0L while slow EWMA still has weight: ${e.estimate()}")
         repeat(6) { e.addSample(100 * KB, 500_000_000) }
         assertTrue(e.estimate()!! < 1 * MB, "mobile estimate not dominated by Wi-Fi history: ${e.estimate()}")
     }
@@ -127,6 +128,18 @@ class BufferManagerTest {
         assertTrue(p.maxBufferMs <= 12 * MB * 1000 / bitrate, "max ${p.maxBufferMs} ms fits 12 MB")
         assertTrue(p.readAheadBytes >= 16 * MB, "the disk window compensates")
         assertTrue(p.preferFastSeek, "weak device seeks to key frames")
+    }
+
+    @Test
+    fun tinyMaxBufferWithSubOneHeadroomDoesNotThrow() {
+        // Low-RAM device (12 MB budget) + very high bitrate (3 MB/s) caps maxBuffer to 5_000 ms (startCap = 4_000 < 6_000).
+        val highBitrate = 3 * MB
+        val s = PlaybackSample(0, PlaybackPhase.STARTING, 0, 0, 1_800_000, highBitrate)
+        val p = BufferManager(DeviceProfile(memoryClassMb = 128, lowRam = true, cpuCores = 4))
+            .update(s, net(1 * MB, NetworkQuality.POOR))
+        assertEquals(5_000L, p.maxBufferMs)
+        assertTrue(p.startPlaybackMs in 1_000L..p.maxBufferMs)
+        assertTrue(p.resumeAfterRebufferMs in 1_000L..p.maxBufferMs)
     }
 
     @Test

@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -113,7 +114,7 @@ private fun MangaTab(t: TopLevel, selected: Boolean, labels: Boolean, nudge: Dp,
         Box(
             Modifier.fillMaxWidth().fillMaxHeight()
                 .offset(y = nudge)
-                .drawBehind {
+                .drawWithCache {
                     val stroke = 2.dp.toPx()
                     val half = stroke / 2
                     val lean = size.height * SLANT
@@ -124,8 +125,11 @@ private fun MangaTab(t: TopLevel, selected: Boolean, labels: Boolean, nudge: Dp,
                         lineTo(half, size.height - half)
                         close()
                     }
-                    if (fill.alpha > 0f) drawPath(panel, fill)
-                    drawPath(panel, ink, style = Stroke(stroke))
+                    val strokeStyle = Stroke(stroke)
+                    onDrawBehind {
+                        if (fill.alpha > 0f) drawPath(panel, fill)
+                        drawPath(panel, ink, style = strokeStyle)
+                    }
                 },
             contentAlignment = Alignment.Center,
         ) {

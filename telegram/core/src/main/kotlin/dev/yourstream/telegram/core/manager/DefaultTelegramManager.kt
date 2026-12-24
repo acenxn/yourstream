@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.min
@@ -58,7 +59,9 @@ class DefaultTelegramManager @Inject constructor(
 
     @Volatile private var shouldRun = false
     @Volatile private var lastNetwork: NetworkType? = null
-    @Volatile private var reopenAttempts = 0
+    @Volatile private var lastAuthState: AuthState = AuthState.Unknown
+    private val reopenAttempts = AtomicInteger(0)
+    private val waitParametersEvents = AtomicInteger(0)
 
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -76,8 +79,12 @@ class DefaultTelegramManager @Inject constructor(
     }
 
     private fun onAuthState(state: AuthState) {
+        lastAuthState = state
         when (state) {
-            AuthState.WaitParameters -> scope.launch { sendParameters() }
+            AuthState.WaitParameters -> {
+                waitParametersEvents.incrementAndGet()
+                scope.launch { sendParameters() }
+            }
             AuthState.Closed -> {
                 _connection.value = TelegramConnectionState.UNKNOWN
                 if (shouldRun) {
@@ -90,7 +97,7 @@ class DefaultTelegramManager @Inject constructor(
             AuthState.Unknown, AuthState.LoggingOut, AuthState.Closing -> Unit
             else -> {
                 // TDLib reached a stable state: the instance works.
-                reopenAttempts = 0
+                reopenAttempts.set(0)
                 if (_status.value != TelegramStatus.Running && shouldRun && _status.value !is TelegramStatus.Failed) {
                     _status.value = TelegramStatus.Running
                 }
@@ -98,27 +105,29 @@ class DefaultTelegramManager @Inject constructor(
         }
     }
 
-    override suspend fun start(): AppResult<Unit> = lifecycle.withLock {
+    override suspend fun start(): AppResult<Unit> = lifecycle.withLock { startLocked() }
+
+    private suspend fun startLocked(): AppResult<Unit> {
         config.validationError()?.let { reason ->
             logger.e(TAG, "not starting: $reason")
             _status.value = TelegramStatus.NotConfigured(reason)
-            return@withLock AppError.NotConfigured(reason).err()
+            return AppError.NotConfigured(reason).err()
         }
         if (shouldRun && _status.value !is TelegramStatus.Failed && _status.value != TelegramStatus.Stopped) {
-            return@withLock Unit.ok()
+            return Unit.ok()
         }
         shouldRun = true
         _status.value = TelegramStatus.Starting
         logger.i(TAG, "starting TDLib ($config)")
-        openLocked()
+        return openLocked()
     }
 
-    override suspend fun restart(): AppResult<Unit> {
-        if (!shouldRun) return start()
+    override suspend fun restart(): AppResult<Unit> = lifecycle.withLock {
+        if (!shouldRun) return@withLock startLocked()
         logger.i(TAG, "restart requested")
         _status.value = TelegramStatus.Restarting
         // The Closed event triggers the reopen.
-        return client.close()
+        client.close()
     }
 
     override suspend fun stop() {
@@ -157,7 +166,7 @@ class DefaultTelegramManager @Inject constructor(
     }
 
     private suspend fun reopen() {
-        val attempt = reopenAttempts++
+        val attempt = reopenAttempts.getAndIncrement()
         val wait = if (attempt == 0) 0L else min(MAX_BACKOFF_MS, BASE_BACKOFF_MS shl min(attempt - 1, 5))
         if (wait > 0) {
             logger.w(TAG, "reopening TDLib in ${wait}ms (attempt ${attempt + 1})")
@@ -169,13 +178,23 @@ class DefaultTelegramManager @Inject constructor(
         }
     }
 
-    private suspend fun openLocked(): AppResult<Unit> = when (val result = client.open()) {
-        is AppResult.Ok -> result
-        is AppResult.Err -> {
-            logger.e(TAG, "could not open TDLib: ${result.error.message}")
-            shouldRun = false
-            _status.value = TelegramStatus.Failed(result.error)
-            result
+    private suspend fun openLocked(): AppResult<Unit> {
+        val waitParamsSeq = waitParametersEvents.get()
+        return when (val result = client.open()) {
+            is AppResult.Ok -> {
+                // If TDLib was already open and waiting for parameters (e.g. retrying start()
+                // after a failed setParameters), client.open() won't re-emit WaitParameters.
+                if (waitParametersEvents.get() == waitParamsSeq && lastAuthState == AuthState.WaitParameters) {
+                    scope.launch { sendParameters() }
+                }
+                result
+            }
+            is AppResult.Err -> {
+                logger.e(TAG, "could not open TDLib: ${result.error.message}")
+                shouldRun = false
+                _status.value = TelegramStatus.Failed(result.error)
+                result
+            }
         }
     }
 

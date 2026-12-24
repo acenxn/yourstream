@@ -96,17 +96,22 @@ class CatalogAddons @Inject constructor(
         val probe = runCatching { factory.custom(url, "Add-on") }.getOrElse {
             return AppResult.Err(AppError.InvalidInput("ADDON_URL", "That is not an add-on link."))
         }
-        val info = when (val r = probe.describe()) {
-            is AppResult.Ok -> r.value
-            is AppResult.Err -> return AppResult.Err(r.error)
+        val info = try {
+            when (val r = probe.describe()) {
+                is AppResult.Ok -> r.value
+                is AppResult.Err -> return AppResult.Err(r.error)
+            }
+        } finally {
+            closeQuietly(probe)
         }
         if (info.catalogs.isEmpty() && "stream" !in info.resources && "meta" !in info.resources) {
             return AppResult.Err(AppError.InvalidInput("ADDON_UNSUPPORTED", "${info.name} offers no catalogs, details or streams."))
         }
-        val addon = CatalogAddon(probe.id.value, info.name.ifBlank { url }, url, builtIn = false, enabled = true,
+        val cleanName = sanitizeName(info.name).ifBlank { url }
+        val addon = CatalogAddon(probe.id.value, cleanName, url, builtIn = false, enabled = true,
             source = if (source == AddonSource.BUILT_IN) AddonSource.STREMIO else source)
         synchronized(this) {
-            customProviders.remove(url)
+            closeQuietly(customProviders.remove(url))
             update(_addons.value.filterNot { it.id == addon.id } + addon)
         }
         return AppResult.Ok(addon)
@@ -128,11 +133,12 @@ class CatalogAddons @Inject constructor(
         val a = _addons.value.firstOrNull { it.id == id } ?: return null
         val info = (synchronized(this) { provider(a) }?.describe() as? AppResult.Ok)?.value ?: return null
         synchronized(this) {
-            val renamed = !a.builtIn && info.name.isNotBlank() && info.name != a.name
+            val cleanName = sanitizeName(info.name)
+            val renamed = !a.builtIn && cleanName.isNotBlank() && cleanName != a.name
             if (renamed) {
                 // The provider carries the name it was made with: make it again under the new one.
-                a.manifestUrl?.let { customProviders.remove(it) }
-                update(_addons.value.map { if (it.id == id) it.copy(name = info.name) else it })
+                a.manifestUrl?.let { closeQuietly(customProviders.remove(it)) }
+                update(_addons.value.map { if (it.id == id) it.copy(name = cleanName) else it })
             }
             built = null
         }
@@ -150,14 +156,21 @@ class CatalogAddons @Inject constructor(
     /**
      * Details for a catalog title, with its episode list for series. The manager asks the owning
      * add-on (or TMDB/Cinemeta); when episodes are missing, the enabled add-ons with details are
-     * asked by IMDb id, then Cinemeta.
+     * asked by IMDb id, then Cinemeta (unless Cinemeta was disabled by the user).
      */
     suspend fun metadata(item: CatalogItem): CatalogMetadata {
         val base = runCatching { manager().metadata(item).value }.getOrNull()
         if (base != null && (item.ref.type != CatalogType.SERIES || base.videos.isNotEmpty())) return base
         val imdb = item.ref.imdbId ?: item.ref.id.takeIf { it.startsWith("tt") } ?: return base ?: item.toPartialMetadata()
         val ref = item.ref.copy(id = imdb)
-        val candidates = synchronized(this) { _addons.value.filter { it.enabled }.mapNotNull { provider(it) } } + listOfNotNull(cinemeta)
+        val (enabledProviders, cinemetaDisabled) = synchronized(this) {
+            val current = _addons.value
+            val providers = current.filter { it.enabled }.mapNotNull { provider(it) }
+            val disabled = current.any { !it.enabled && (it.id == "cinemeta" || it.manifestUrl == CINEMETA) }
+            providers to disabled
+        }
+        val hasCinemeta = enabledProviders.any { it.id.value == "cinemeta" }
+        val candidates = if (cinemetaDisabled || hasCinemeta) enabledProviders else enabledProviders + listOfNotNull(cinemeta)
         for (p in candidates) {
             val m = (runCatching { p.metadata(ref.copy(provider = p.id)) }.getOrNull() as? AppResult.Ok)?.value ?: continue
             if (item.ref.type != CatalogType.SERIES || m.videos.isNotEmpty()) {
@@ -175,7 +188,12 @@ class CatalogAddons @Inject constructor(
 
     /** Removes an add-on the user added (built-in ones can only be switched off). */
     @Synchronized
-    fun remove(id: String) = update(_addons.value.filterNot { it.id == id && !it.builtIn })
+    fun remove(id: String) {
+        _addons.value.filter { it.id == id && !it.builtIn }.forEach { a ->
+            a.manifestUrl?.let { closeQuietly(customProviders.remove(it)) }
+        }
+        update(_addons.value.filterNot { it.id == id && !it.builtIn })
+    }
 
     /**
      * Moves an add-on one place up ([by] = -1) or down (+1). The order is the user's priority:
@@ -191,6 +209,10 @@ class CatalogAddons @Inject constructor(
         update(list)
     }
 
+    private fun closeQuietly(provider: CatalogProvider?) {
+        runCatching { (provider as? java.io.Closeable)?.close() }
+    }
+
     private fun provider(a: CatalogAddon): CatalogProvider? =
         if (a.builtIn) builtIns.firstOrNull { it.id.value == a.id }
         else a.manifestUrl?.let { url -> customProviders.getOrPut(url) { factory.custom(url, a.name) } }
@@ -198,7 +220,7 @@ class CatalogAddons @Inject constructor(
     private fun update(list: List<CatalogAddon>) {
         val disabled = list.filter { it.builtIn && !it.enabled }.map { it.id }.toSet()
         val custom = list.filter { !it.builtIn }.joinToString("\n") {
-            listOf(it.manifestUrl, it.name, if (it.enabled) "1" else "0", it.source.name.lowercase()).joinToString(SEP)
+            listOf(it.manifestUrl, sanitizeName(it.name), if (it.enabled) "1" else "0", it.source.name.lowercase()).joinToString(SEP)
         }
         prefs.edit().putStringSet(KEY_DISABLED, disabled).putString(KEY_CUSTOM, custom).putString(KEY_ORDER, list.joinToString("\n") { it.id }).apply()
         _addons.value = list
@@ -210,10 +232,11 @@ class CatalogAddons @Inject constructor(
         val custom = prefs.getString(KEY_CUSTOM, "").orEmpty().lines().filter { it.isNotBlank() }.mapNotNull { line ->
             val parts = line.split(SEP)
             val url = parts.getOrNull(0)?.let(::normalize) ?: return@mapNotNull null
-            val p = runCatching { factory.custom(url, parts.getOrNull(1) ?: url) }.getOrNull() ?: return@mapNotNull null
+            val name = parts.getOrNull(1)?.let(::sanitizeName)?.ifBlank { null } ?: url
+            val p = runCatching { factory.custom(url, name) }.getOrNull() ?: return@mapNotNull null
             customProviders[url] = p
             val source = if (parts.getOrNull(3) == "nuvio") AddonSource.NUVIO else AddonSource.STREMIO
-            CatalogAddon(p.id.value, parts.getOrNull(1) ?: url, url, builtIn = false, enabled = parts.getOrNull(2) != "0", source = source)
+            CatalogAddon(p.id.value, name, url, builtIn = false, enabled = parts.getOrNull(2) != "0", source = source)
         }
         // The user's order (move up / down); add-ons it does not name (new built-ins) keep theirs at the end.
         val order = prefs.getString(KEY_ORDER, null)?.lines()?.filter { it.isNotBlank() }.orEmpty()
@@ -227,8 +250,15 @@ class CatalogAddons @Inject constructor(
         private const val SEP = "\t"
         const val CINEMETA = "https://v3-cinemeta.strem.io/manifest.json"
 
+        internal fun sanitizeName(name: String): String =
+            name.replace('\r', ' ').replace('\n', ' ').replace('\t', ' ').trim()
+
         /** An add-on's settings page: its link with "/configure" in place of "/manifest.json" (Stremio convention). */
-        fun configureUrl(manifestUrl: String): String = manifestUrl.removeSuffix("/manifest.json") + "/configure"
+        fun configureUrl(manifestUrl: String): String {
+            val base = manifestUrl.substringBefore('?').removeSuffix("/manifest.json")
+            val query = manifestUrl.substringAfter('?', "")
+            return if (query.isEmpty()) "$base/configure" else "$base/configure?$query"
+        }
 
         /**
          * "stremio://host/x" or "https://host/x/" → "https://host/x/manifest.json"; null if not a
@@ -244,10 +274,13 @@ class CatalogAddons @Inject constructor(
                 s.contains("://") -> return null
                 else -> "https://$s"
             }
-            s = s.substringBefore('#').trimEnd('/')
-            if (!s.endsWith("/manifest.json")) s += "/manifest.json"
+            s = s.substringBefore('#')
+            val queryIdx = s.indexOf('?')
+            val base = (if (queryIdx >= 0) s.substring(0, queryIdx) else s).trimEnd('/')
+            val query = if (queryIdx >= 0) s.substring(queryIdx) else ""
+            s = (if (base.endsWith("/manifest.json")) base else "$base/manifest.json") + query
             if (s.startsWith("http://") && !dev.yourstream.catalog.api.AddonLinks.isLocalHttp(s)) return null
-            val host = s.substringAfter("://").substringBefore('/').substringAfterLast('@')
+            val host = s.substringAfter("://").substringBefore('/').substringBefore('?').substringAfterLast('@')
             if (host.isEmpty() || !(host.contains('.') || host.startsWith("localhost") || host.startsWith("["))) return null
             return s
         }

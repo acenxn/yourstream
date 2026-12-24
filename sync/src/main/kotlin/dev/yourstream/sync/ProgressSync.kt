@@ -69,6 +69,10 @@ interface SyncSettings {
     var lastSyncAt: Long?
     var lastFrom: String?
     val deviceName: String
+    /** True when [key] returns a fresh copy per read that callers should zero after use. */
+    val keyReturnsCopy: Boolean get() = false
+    /** Deletes any Keystore wrapping key held for sync (called on disable). */
+    fun clearKeystore() {}
 }
 
 /**
@@ -98,7 +102,7 @@ class ProgressSync @Inject constructor(
         if (auto != null) return
         auto = scope.launch {
             if (settings.enabled) syncNow()
-            db.progressSyncDao().observeLatestActivity().filterNotNull().distinctUntilChanged().drop(1)
+            db.progressSyncDao().observeLatestActivity().distinctUntilChanged().drop(1).filterNotNull()
                 .debounce(AFTER_ACTIVITY_MS)
                 .collect { if (settings.enabled) syncNow() }
         }
@@ -109,39 +113,52 @@ class ProgressSync @Inject constructor(
      * progress with a different passphrase, nothing is enabled and [SyncProblem.WRONG_PASSPHRASE]
      * is returned.
      */
-    suspend fun enable(passphrase: CharArray): SyncStatus {
-        val account = accountId() ?: return fail(SyncProblem.NOT_SIGNED_IN)
-        val key = SyncCrypto.deriveKey(passphrase, account)
-        passphrase.fill(' ')
-        // Check the key against what is already there before storing anything.
-        when (val remote = readRemote(key)) {
-            is Remote.Problem -> return fail(remote.problem)
-            else -> Unit
+    suspend fun enable(passphrase: CharArray): SyncStatus = mutex.withLock {
+        var derived: ByteArray? = null
+        try {
+            val account = accountId() ?: return@withLock fail(SyncProblem.NOT_SIGNED_IN)
+            derived = SyncCrypto.deriveKey(passphrase, account)
+            // Check the key against what is already there before storing anything.
+            when (val remote = readRemote(derived)) {
+                is Remote.Failed -> return@withLock fail(remote.problem)
+                else -> Unit
+            }
+            settings.key = derived.copyOf()
+            val stored = settings.key
+            if (stored == null) return@withLock fail(SyncProblem.FAILED)
+            if (settings.keyReturnsCopy) stored.fill(0)
+            settings.enabled = true
+            _status.update { it.copy(enabled = true, problem = null) }
+            syncNowLocked()
+        } finally {
+            passphrase.fill('\u0000')
+            derived?.fill(0)
         }
-        settings.key = key
-        settings.enabled = true
-        _status.update { it.copy(enabled = true, problem = null) }
-        return syncNow()
     }
 
     /** Turns sync off. With [deleteShared] the encrypted snapshot is removed from Saved Messages too. */
-    suspend fun disable(deleteShared: Boolean) {
+    suspend fun disable(deleteShared: Boolean) = mutex.withLock {
         settings.enabled = false
         settings.key = null
+        settings.lastSyncAt = null
+        settings.lastFrom = null
+        settings.clearKeystore()
         if (deleteShared) saved.delete(TAG)
-        _status.value = SyncStatus(enabled = false, lastSyncAt = settings.lastSyncAt, lastFrom = settings.lastFrom)
+        _status.value = SyncStatus(enabled = false)
     }
 
-    suspend fun syncNow(): SyncStatus = mutex.withLock {
-        val key = settings.key
-        if (!settings.enabled || key == null) return _status.value
-        _status.update { it.copy(running = true, problem = null) }
-        val remote = when (val r = readRemote(key)) {
-            is Remote.Problem -> return fail(r.problem)
-            is Remote.Found -> r.snapshot
-            Remote.None -> null
-        }
+    suspend fun syncNow(): SyncStatus = mutex.withLock { syncNowLocked() }
+
+    private suspend fun syncNowLocked(): SyncStatus {
+        if (!settings.enabled) return _status.value
+        val key = settings.key ?: return fail(SyncProblem.FAILED)
         return try {
+            _status.update { it.copy(running = true, problem = null) }
+            val remote = when (val r = readRemote(key)) {
+                is Remote.Failed -> return fail(r.problem)
+                is Remote.Found -> r.snapshot
+                Remote.None -> null
+            }
             val pulled = remote?.let { store.apply(it.records) } ?: 0
             val local = store.export()
             val union = ProgressMerge.union(remote?.records.orEmpty(), local)
@@ -157,26 +174,30 @@ class ProgressSync @Inject constructor(
         } catch (t: Throwable) {
             if (t is kotlinx.coroutines.CancellationException) throw t
             fail(SyncProblem.FAILED)
+        } finally {
+            if (settings.keyReturnsCopy) key.fill(0)
         }
     }
 
     private sealed interface Remote {
         data object None : Remote
         data class Found(val snapshot: ProgressSnapshot) : Remote
-        data class Problem(val problem: SyncProblem) : Remote
+        data class Failed(val problem: SyncProblem) : Remote
     }
 
     private suspend fun readRemote(key: ByteArray): Remote {
-        val docs = when (val r = saved.find(TAG, 5)) { is AppResult.Ok -> r.value; is AppResult.Err -> return Remote.Problem(problemOf(r.error)) }
+        val docs = when (val r = saved.find(TAG, 5)) { is AppResult.Ok -> r.value; is AppResult.Err -> return Remote.Failed(problemOf(r.error)) }
         val doc = docs.firstOrNull() ?: return Remote.None
-        val bytes = when (val r = saved.read(doc)) { is AppResult.Ok -> r.value; is AppResult.Err -> return Remote.Problem(problemOf(r.error)) }
+        val bytes = when (val r = saved.read(doc)) { is AppResult.Ok -> r.value; is AppResult.Err -> return Remote.Failed(problemOf(r.error)) }
         return try {
             Remote.Found(ProgressSnapshot.decode(SyncCrypto.open(key, bytes)))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: SyncCrypto.WrongKey) {
-            Remote.Problem(SyncProblem.WRONG_PASSPHRASE)
+            Remote.Failed(SyncProblem.WRONG_PASSPHRASE)
         } catch (e: Exception) {
-            // Unreadable (damaged or a newer format): start a fresh snapshot rather than fail forever.
-            Remote.None
+            // Never return Remote.None on unreadable/corrupt/newer snapshots: overwriting would wipe other devices' progress.
+            Remote.Failed(SyncProblem.FAILED)
         }
     }
 
@@ -207,6 +228,9 @@ class ProgressSync @Inject constructor(
 @Singleton
 class AndroidSyncSettings @Inject constructor(@ApplicationContext context: Context) : SyncSettings {
     private val prefs = context.getSharedPreferences("progress_sync", Context.MODE_PRIVATE)
+    private val keystoreLock = Any()
+
+    override val keyReturnsCopy: Boolean = true
 
     override var enabled: Boolean
         get() = prefs.getBoolean("enabled", false)
@@ -214,26 +238,44 @@ class AndroidSyncSettings @Inject constructor(@ApplicationContext context: Conte
 
     override var key: ByteArray?
         get() = prefs.getString("key", null)?.let { runCatching { unwrap(Base64.decode(it, Base64.NO_WRAP)) }.getOrNull() }
-        set(v) { prefs.edit().apply { if (v == null) remove("key") else putString("key", Base64.encodeToString(wrap(v), Base64.NO_WRAP)) }.apply() }
+        set(v) {
+            if (v == null) {
+                prefs.edit().remove("key").apply()
+                return
+            }
+            val wrapped = runCatching { wrap(v) }.getOrNull()
+            prefs.edit().apply {
+                if (wrapped == null) remove("key") else putString("key", Base64.encodeToString(wrapped, Base64.NO_WRAP))
+            }.apply()
+        }
 
     override var lastSyncAt: Long?
         get() = prefs.getLong("last_sync_at", 0).takeIf { it > 0 }
-        set(v) { prefs.edit().putLong("last_sync_at", v ?: 0).apply() }
+        set(v) { prefs.edit().apply { if (v == null) remove("last_sync_at") else putLong("last_sync_at", v) }.apply() }
 
     override var lastFrom: String?
         get() = prefs.getString("last_from", null)
-        set(v) { prefs.edit().putString("last_from", v).apply() }
+        set(v) { prefs.edit().apply { if (v == null) remove("last_from") else putString("last_from", v) }.apply() }
 
     override val deviceName: String = listOf(android.os.Build.MANUFACTURER, android.os.Build.MODEL).filter { !it.isNullOrBlank() }
         .joinToString(" ").replaceFirstChar(Char::titlecase).ifEmpty { "Android" }
 
-    private fun wrappingKey(): SecretKey {
+    override fun clearKeystore() {
+        synchronized(keystoreLock) {
+            runCatching {
+                val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                if (ks.containsAlias(ALIAS)) ks.deleteEntry(ALIAS)
+            }
+        }
+    }
+
+    private fun wrappingKey(): SecretKey = synchronized(keystoreLock) {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        (ks.getKey(ALIAS, null) as? SecretKey)?.let { return@synchronized it }
         val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         gen.init(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256).build())
-        return gen.generateKey()
+        gen.generateKey()
     }
 
     private fun wrap(plain: ByteArray): ByteArray {

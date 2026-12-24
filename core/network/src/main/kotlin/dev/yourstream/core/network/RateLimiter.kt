@@ -32,7 +32,11 @@ class RateLimiter(
     private fun refill() {
         val now = clock.nowMillis()
         val elapsed = now - refilledAt
-        if (elapsed <= 0) return
+        if (elapsed < 0) {
+            refilledAt = now
+            return
+        }
+        if (elapsed == 0L) return
         tokens = minOf(permits.toDouble(), tokens + elapsed.toDouble() * permits / perMillis)
         refilledAt = now
     }

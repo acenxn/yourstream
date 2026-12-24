@@ -127,14 +127,17 @@ class RoomMediaRepository @Inject constructor(
 
     override suspend fun mergeItems(targetId: Long, sourceId: Long): AppResult<Unit> {
         if (targetId == sourceId) return AppError.InvalidInput("SAME_ITEM", "Cannot merge an item into itself").err()
-        val target = dao.item(targetId) ?: return AppError.NotFound("item $targetId").err()
-        val source = dao.item(sourceId) ?: return AppError.NotFound("item $sourceId").err()
-        val compatible = target.kind == source.kind ||
-            (source.kind == LibraryKind.VIDEO.name && target.kind == LibraryKind.MOVIE.name) ||
-            (source.kind == LibraryKind.MOVIE.name && target.kind == LibraryKind.VIDEO.name)
-        if (!compatible) return AppError.InvalidInput("KIND_MISMATCH", "Cannot merge a ${source.kind} into a ${target.kind}").err()
+        val metaDao = db.metadataDao()
+        return db.withTransaction {
+            val target = dao.item(targetId) ?: return@withTransaction AppError.NotFound("item $targetId").err()
+            val source = dao.item(sourceId) ?: return@withTransaction AppError.NotFound("item $sourceId").err()
+            val compatible = target.kind == source.kind ||
+                source.kind == LibraryKind.VIDEO.name ||
+                target.kind == LibraryKind.VIDEO.name
+            if (!compatible) {
+                return@withTransaction AppError.InvalidInput("KIND_MISMATCH", "Cannot merge a ${source.kind} into a ${target.kind}").err()
+            }
 
-        db.withTransaction {
             if (source.kind == LibraryKind.SERIES.name) mergeEpisodes(targetId, sourceId)
             mergeWatchState(sourceId, 0L, targetId, 0L)
             dao.moveLinks(sourceId, targetId)
@@ -143,17 +146,35 @@ class RoomMediaRepository @Inject constructor(
             if (trackDao.preference(targetId) == null) {
                 trackDao.preference(sourceId)?.let { trackDao.upsertPreference(it.copy(itemId = targetId)) }
             }
+            if (metaDao.itemMetadata(targetId) == null) {
+                metaDao.itemMetadata(sourceId)?.let { metaDao.putItemMetadata(it.copy(itemId = targetId)) }
+            }
+            if (metaDao.match(targetId) == null) {
+                metaDao.match(sourceId)?.let { metaDao.putMatch(it.copy(itemId = targetId)) }
+            }
             trackDao.moveSubtitles(sourceId, targetId)
             watchDao.moveHistory(sourceId, targetId)
             // Future files of the source (its match key) now land in the target.
             dao.repointAliases(sourceId, targetId)
             dao.upsertAlias(LibraryAliasEntity(source.matchKey, targetId))
-            dao.updateItem(target.copy(locked = true, updatedAt = clock.nowMillis()))
+            val upgradedKind = if (target.kind == LibraryKind.VIDEO.name && source.kind != LibraryKind.VIDEO.name) {
+                source.kind
+            } else {
+                target.kind
+            }
+            dao.updateItem(
+                target.copy(
+                    kind = upgradedKind,
+                    year = target.year ?: source.year,
+                    locked = true,
+                    updatedAt = clock.nowMillis(),
+                ),
+            )
             dao.deleteItem(sourceId)
             synchronizer.recompute(targetId)
             watch.refreshAggregates(targetId)
+            Unit.ok()
         }
-        return Unit.ok()
     }
 
     private suspend fun mergeEpisodes(targetId: Long, sourceId: Long) {
@@ -228,7 +249,6 @@ class RoomSeriesRepository @Inject constructor(
     override fun seasons(seriesId: Long): Flow<List<Season>> = dao.observeSeasons(seriesId).map { list -> list.map { it.toModel() } }
 }
 
-@Singleton
 /** A movie in raw pieces (".001", ".002", …) is one version holding every piece. */
 internal suspend fun dev.yourstream.core.database.dao.LibraryDao.joinSplit(versions: List<MediaVersion>): List<MediaVersion> =
     dev.yourstream.library.api.SplitFiles.join(versions) { chat, base ->
@@ -239,6 +259,7 @@ internal suspend fun dev.yourstream.core.database.dao.LibraryDao.joinSplit(versi
         }
     }
 
+@Singleton
 class RoomEpisodeRepository @Inject constructor(db: YourStreamDatabase) : EpisodeRepository {
     private val dao = db.libraryDao()
 

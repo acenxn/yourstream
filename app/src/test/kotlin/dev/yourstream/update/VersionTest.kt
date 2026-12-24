@@ -31,5 +31,25 @@ class VersionTest {
         val named = listOf("YourStream-v0.13.0-universal.apk", "SHA256SUMS.txt", "YourStream-v0.13.0-arm64-v8a.apk", "YourStream-v0.13.0-windows-x64.msi", "SHA256SUMS-windows.txt")
         assertEquals("a split for this device", 2, GitHubAppUpdates.pickApk(named, listOf("arm64-v8a")))
         assertEquals("the universal APK, never the installer", 0, GitHubAppUpdates.pickApk(named, listOf("riscv64")))
+        val splitsOnly = listOf("YourStream-v0.13.0-arm64-v8a.apk", "YourStream-v0.13.0-x86_64.apk", "SHA256SUMS.txt")
+        assertNull("never pick an incompatible ABI split", GitHubAppUpdates.pickApk(splitsOnly, listOf("armeabi-v7a")))
+    }
+
+    @Test
+    fun comparesPreReleaseVersions() {
+        assertTrue(GitHubAppUpdates.newer("1.0.0", "1.0.0-beta.1"))
+        assertFalse(GitHubAppUpdates.newer("1.0.0-beta.1", "1.0.0"))
+        assertTrue(GitHubAppUpdates.newer("1.0.0-beta.2", "1.0.0-beta.1"))
+        assertTrue(GitHubAppUpdates.newer("1.0.0-beta.10", "1.0.0-beta.2"))
+        assertTrue(GitHubAppUpdates.newer("1.0.0-rc.1", "1.0.0-beta.9"))
+        assertFalse(GitHubAppUpdates.newer("1.0.0-beta.1", "1.0.0-beta.1"))
+        assertTrue(GitHubAppUpdates.newer("1.0.0-alpha.1", "1.0.0-alpha"))
+        assertTrue(GitHubAppUpdates.newer("1.0.1-alpha.1", "1.0.0"))
+    }
+
+    @Test
+    fun sanitizesVersionStringsForApkFileName() {
+        assertEquals("1.2.3-beta.1", GitHubAppUpdates.sanitizeVersion("1.2.3-beta.1"))
+        assertEquals(".._.._evil_1.0", GitHubAppUpdates.sanitizeVersion("../../evil/1.0"))
     }
 }

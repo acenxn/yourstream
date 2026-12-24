@@ -96,13 +96,15 @@ class MatchScorer {
         if (best.breakdown.ambiguityPenalty > 0) return sorted
         val bestPop = best.candidate.popularity
         val rivals = sorted.drop(1).filter { other ->
+            val otherPop = other.candidate.popularity
+            val clearlyLessPopular = bestPop != null && otherPop != null && bestPop > 0.0 && (otherPop <= 0.0 || bestPop / otherPop >= 3.0)
             sameGroup(best, other) &&
                 other.candidate.ref != best.candidate.ref &&
                 // The same film listed twice (same title and year): not a doubt about which film it is.
                 !sameFilm(best.candidate, other.candidate) &&
                 !(best.candidate.ref.imdbId != null && best.candidate.ref.imdbId == other.candidate.ref.imdbId) &&
                 best.confidence - other.confidence < 0.05 &&
-                !(bestPop != null && (other.candidate.popularity ?: 0.0) > 0 && bestPop / other.candidate.popularity!! >= 3)
+                !clearlyLessPopular
         }
         if (rivals.isEmpty()) return sorted
         val group = (listOf(best) + rivals).toSet()
@@ -117,7 +119,9 @@ class MatchScorer {
 
     private fun rawScore(input: MatchInput, c: MetadataCandidate, index: Int): Pair<Double, ScoreBreakdown> {
         val candidateTitles = listOfNotNull(c.title, c.originalTitle) + c.alternativeTitles
-        val title = input.titles.maxOf { ours -> candidateTitles.maxOf { theirs -> TitleSimilarity.similarity(ours, theirs) } }
+        val title = input.titles.maxOfOrNull { ours ->
+            candidateTitles.maxOfOrNull { theirs -> TitleSimilarity.similarity(ours, theirs) } ?: 0.0
+        } ?: 0.0
         val year = yearScore(input, c)
         val type = if (c.ref.type == input.type) 1.0 else 0.0
         val language = when {

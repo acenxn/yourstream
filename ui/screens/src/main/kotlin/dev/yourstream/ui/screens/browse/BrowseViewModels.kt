@@ -49,9 +49,9 @@ abstract class BrowseViewModel(
 ) : ViewModel() {
     private val filters = MutableStateFlow(
         BrowseFilters(
-            kind = saved.get<String>(KIND)?.let { LibraryKind.valueOf(it) },
-            sort = saved.get<String>(SORT)?.let { LibrarySort.valueOf(it) } ?: defaultSort,
-            watch = saved.get<String>(WATCH)?.let { WatchFilter.valueOf(it) } ?: WatchFilter.ANY,
+            kind = saved.get<String>(KIND)?.let { runCatching { LibraryKind.valueOf(it) }.getOrNull() },
+            sort = saved.get<String>(SORT)?.let { runCatching { LibrarySort.valueOf(it) }.getOrNull() } ?: defaultSort,
+            watch = saved.get<String>(WATCH)?.let { runCatching { WatchFilter.valueOf(it) }.getOrNull() } ?: WatchFilter.ANY,
             playableOnly = saved.get<Boolean>(PLAYABLE) ?: true,
         ),
     )

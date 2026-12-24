@@ -15,12 +15,13 @@ data class ParsedStremioId(
 
 object StremioIds {
     private val IMDB = Regex("^tt\\d{5,}$")
+    private val TMDB = Regex("^\\d+$")
 
     fun parse(id: String): ParsedStremioId {
         if (IMDB.matches(id)) return ParsedStremioId(imdbId = id, tmdbId = null)
         val parts = id.split("||")
         val head = parts[0]
-        val tmdb = head.removePrefix("tmdb:").takeIf { head.startsWith("tmdb:") && it.isNotBlank() }?.substringBefore(':')
+        val tmdb = head.takeIf { it.startsWith("tmdb:") }?.removePrefix("tmdb:")?.substringBefore(':')?.takeIf { TMDB.matches(it) }
         val imdb = head.takeIf { IMDB.matches(it.substringBefore(':')) }?.substringBefore(':')
         if (parts.size < 2) return ParsedStremioId(imdb, tmdb)
         return ParsedStremioId(

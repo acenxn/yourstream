@@ -34,11 +34,14 @@ class MediaReparser @Inject constructor(
         while (done < maxRows) {
             val rows = media.outdatedParses(version, after, minOf(batchSize, maxRows - done))
             if (rows.isEmpty()) break
+            val parsedBatch = rows.map { row ->
+                val parsed = ParsedMediaMapper.parse(row.fileName, row.caption, row.chatTitle, row.contextCaption)
+                Triple(row.id, parsed.toEntity(row.id), MediaNormalizer.searchTitle(parsed, row.audioTitle, row.audioPerformer))
+            }
             db.withTransaction {
-                for (row in rows) {
-                    val parsed = ParsedMediaMapper.parse(row.fileName, row.caption, row.chatTitle, row.contextCaption)
-                    media.upsertParsed(parsed.toEntity(row.id))
-                    media.setSearchTitle(row.id, MediaNormalizer.searchTitle(parsed, row.audioTitle, row.audioPerformer))
+                for ((id, entity, searchTitle) in parsedBatch) {
+                    media.upsertParsed(entity)
+                    media.setSearchTitle(id, searchTitle)
                 }
             }
             after = rows.last().id

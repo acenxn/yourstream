@@ -61,6 +61,12 @@ class LibrarySearchEngine @Inject constructor(
         if (critical) indexer.dropVocabulary()
     }
 
+    /** Clears cached rankings and in-memory index state (e.g. on sign-out). */
+    fun clear() {
+        synchronized(cache) { cache.clear() }
+        indexer.clear()
+    }
+
     override suspend fun suggest(prefix: String, limit: Int): List<String> {
         indexer.flush()
         val p = dev.yourstream.search.core.SearchText.normalize(prefix).substringAfterLast(' ')
@@ -83,15 +89,18 @@ class LibrarySearchEngine @Inject constructor(
     // ------------------------------------------------------------------ text path
 
     private suspend fun textPath(q: ParsedQuery, filters: SearchFilters, request: SearchRequest, expansions: Map<String, List<TermMatch>>): SearchPage {
+        val watchSensitive = filters.watch != WatchState.ANY ||
+            q.soft.any { it is SoftFilter.Watched } ||
+            request.sort == SearchSort.RECENTLY_WATCHED
         val key = listOf(request.text, filters, request.sort, request.reversed, indexer.version.get()).joinToString("|")
-        val ranked = synchronized(cache) { cache[key] } ?: run {
+        val ranked = (if (watchSensitive) null else synchronized(cache) { cache[key] }) ?: run {
             fun rank(rows: List<SearchRow>, min: Double) = rows.mapNotNull { r -> doc(r).let { d -> Ranker.score(d, q, expansions, min)?.let { it to d } } }
             var hits = rank(candidates(q, filters, expansions, all = true), 1.0)
             if (hits.isEmpty() && q.terms.size > 1) {
                 // Relaxed: any word, ranked by coverage; at least half of the words must match.
                 hits = rank(candidates(q, filters, expansions, all = false), 0.5)
             }
-            sort(hits, request.sort, request.reversed).also { synchronized(cache) { cache[key] = it } }
+            sort(hits, request.sort, request.reversed).also { if (!watchSensitive) synchronized(cache) { cache[key] = it } }
         }
         val slice = ranked.drop(request.offset).take(request.limit).map { withEpisode(it) }
         val next = (request.offset + slice.size).takeIf { it < ranked.size }
@@ -103,7 +112,12 @@ class LibrarySearchEngine @Inject constructor(
         val groups = q.terms.map { t -> group(t, expansions[t].orEmpty(), column = null) } + q.chatWords.map { w -> group(w, expansions[w].orEmpty(), column = "text_chats") }
         if (all) groups.forEach { where.add("d.item_id IN (SELECT rowid FROM search_fts WHERE search_fts MATCH ?)", it) }
         else where.add("d.item_id IN (SELECT rowid FROM search_fts WHERE search_fts MATCH ?)", groups.joinToString(" OR "))
-        return dao.rows(SimpleSQLiteQuery("$SELECT ${where.sql()} LIMIT $candidateCap", where.args.toTypedArray()))
+        return dao.rows(
+            SimpleSQLiteQuery(
+                "$SELECT ${where.sql()} ORDER BY CASE WHEN LOWER(d.title) = ? THEN 0 ELSE 1 END, d.latest_added_at DESC, d.item_id ASC LIMIT $candidateCap",
+                (where.args + q.normalized).toTypedArray(),
+            ),
+        )
     }
 
     /** `word* OR neighbour OR …` (optionally limited to one FTS column). */
@@ -157,11 +171,15 @@ class LibrarySearchEngine @Inject constructor(
         val relevanceArgs = if (request.sort == SearchSort.RELEVANCE) satisfiedTerms.flatMap { it.second } else emptyList()
         val total = dao.count(SimpleSQLiteQuery("SELECT COUNT(*) AS n $FROM ${where.sql()}", where.args.toTypedArray())).n
         val rows = dao.rows(SimpleSQLiteQuery("$SELECT ${where.sql()} ORDER BY $order LIMIT ? OFFSET ?", (where.args + relevanceArgs + request.limit + request.offset).toTypedArray()))
+        val seasonFilter = q.soft.filterIsInstance<SoftFilter.Season>().firstOrNull()
+        val episodeFilter = q.soft.filterIsInstance<SoftFilter.Episode>().firstOrNull()
         val hits = rows.map { r ->
             val d = doc(r)
             val ok = q.soft.filter { Ranker.satisfies(d, it) }
+            val matchedSeason = seasonFilter?.takeIf { it.season in d.seasons }
+            val epNum = matchedSeason?.episode ?: episodeFilter?.episode
             withEpisode(SearchHit(r.itemId, d.kind, r.title, r.year, ok.size.toDouble(), emptyList(), ok,
-                q.soft.filterIsInstance<SoftFilter.Season>().firstOrNull()?.takeIf { it.season in d.seasons }?.season))
+                season = matchedSeason?.season, episodeNumber = epNum))
         }
         val next = (request.offset + hits.size).takeIf { it < total }
         return SearchPage(hits, total, request.offset, next, emptyList(), 0)
@@ -175,17 +193,22 @@ class LibrarySearchEngine @Inject constructor(
         }
     }
 
+    private fun likeContains(value: String): String {
+        val escaped = value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        return "%,$escaped,%"
+    }
+
     private fun softSql(f: SoftFilter): Pair<String, List<Any?>> = when (f) {
         is SoftFilter.Year -> "d.year = ?" to listOf(f.year)
-        is SoftFilter.Season -> "d.seasons LIKE ?" to listOf("%,${f.season},%")
+        is SoftFilter.Season -> "d.seasons LIKE ? ESCAPE '\\'" to listOf(likeContains(f.season.toString()))
         is SoftFilter.Episode -> "d.kind = 'SERIES'" to emptyList()
         is SoftFilter.Resolution -> "d.max_resolution >= ?" to listOf(f.min)
-        is SoftFilter.Quality -> "d.qualities LIKE ?" to listOf("%,${f.quality},%")
-        is SoftFilter.Language -> "d.languages LIKE ?" to listOf("%,${f.code},%")
-        is SoftFilter.Genre -> "d.genres LIKE ?" to listOf("%,${f.genre},%")
+        is SoftFilter.Quality -> "d.qualities LIKE ? ESCAPE '\\'" to listOf(likeContains(f.quality))
+        is SoftFilter.Language -> "d.languages LIKE ? ESCAPE '\\'" to listOf(likeContains(f.code))
+        is SoftFilter.Genre -> "d.genres LIKE ? ESCAPE '\\'" to listOf(likeContains(f.genre))
         is SoftFilter.Kind -> "d.kind = ?" to listOf(f.kind.name)
         is SoftFilter.Watched -> "$WATCH = ?" to listOf(f.state.name)
-        is SoftFilter.Provider -> if (f.provider == "unmatched") "d.providers = ','" to emptyList() else "d.providers LIKE ?" to listOf("%,${f.provider},%")
+        is SoftFilter.Provider -> if (f.provider == "unmatched") "d.providers = ','" to emptyList() else "d.providers LIKE ? ESCAPE '\\'" to listOf(likeContains(f.provider))
     }
 
     // ------------------------------------------------------------------ shared
@@ -206,19 +229,19 @@ class LibrarySearchEngine @Inject constructor(
             anyLike("d.chat_ids", f.chatIds.map(Long::toString).toSet())
             f.yearFrom?.let { add("d.year >= ?", it) }
             f.yearTo?.let { add("d.year <= ?", it) }
-            f.season?.let { add("d.seasons LIKE ?", "%,$it,%") }
+            f.season?.let { add("d.seasons LIKE ? ESCAPE '\\'", likeContains(it.toString())) }
             f.minResolution?.let { add("d.max_resolution >= ?", it) }
             if (f.providers.isNotEmpty()) {
                 val named = f.providers - "none"
-                val conds = named.map { "d.providers LIKE ?" } + if ("none" in f.providers) listOf("d.providers = ','") else emptyList()
-                add("(${conds.joinToString(" OR ")})", *named.map { "%,$it,%" }.toTypedArray())
+                val conds = named.map { "d.providers LIKE ? ESCAPE '\\'" } + if ("none" in f.providers) listOf("d.providers = ','") else emptyList()
+                add("(${conds.joinToString(" OR ")})", *named.map(::likeContains).toTypedArray())
             }
             if (f.watch != WatchState.ANY) add("$WATCH = ?", f.watch.name)
         }
 
         private fun anyLike(column: String, values: Set<String>) {
             if (values.isEmpty()) return
-            add("(" + values.joinToString(" OR ") { "$column LIKE ?" } + ")", *values.map { "%,$it,%" }.toTypedArray())
+            add("(" + values.joinToString(" OR ") { "$column LIKE ? ESCAPE '\\'" } + ")", *values.map(::likeContains).toTypedArray())
         }
     }
 

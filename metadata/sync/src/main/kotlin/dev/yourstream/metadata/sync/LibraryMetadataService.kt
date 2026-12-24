@@ -89,14 +89,28 @@ class LibraryMetadataService @Inject constructor(
         val outcome = matcher.match(input, settings.language)
         val now = clock.nowMillis()
         val previous = dao.match(row.id)
-        val attempts = if (outcome.decision == MatchDecision.ACCEPTED) 0 else (previous?.attempts ?: 0) + 1
         val best = outcome.best
-        val status = when (outcome.decision) {
+        var status = when (outcome.decision) {
             MatchDecision.ACCEPTED -> MatchStatus.ACCEPTED
             MatchDecision.NEEDS_REVIEW -> MatchStatus.NEEDS_REVIEW
             MatchDecision.NO_MATCH -> MatchStatus.NO_MATCH
             MatchDecision.FAILED -> MatchStatus.FAILED
         }
+        var lastError = outcome.error?.message
+        var finalOutcome = outcome
+        if (status == MatchStatus.ACCEPTED) {
+            when (val applied = apply(row.id, best!!.candidate.ref)) {
+                is AppResult.Ok -> Unit
+                is AppResult.Err -> {
+                    status = MatchStatus.FAILED
+                    lastError = applied.error.message
+                    finalOutcome = outcome.copy(decision = MatchDecision.FAILED, error = applied.error)
+                }
+            }
+        } else if (previous?.status == MatchStatus.ACCEPTED.name) {
+            dao.deleteItemMetadata(row.id) // inputs changed: old metadata no longer trusted
+        }
+        val attempts = if (status == MatchStatus.ACCEPTED) 0 else (previous?.attempts ?: 0) + 1
         dao.putMatch(
             MetadataMatchEntity(
                 itemId = row.id,
@@ -112,12 +126,10 @@ class LibraryMetadataService @Inject constructor(
                 matchedAt = if (status == MatchStatus.ACCEPTED) now else previous?.matchedAt,
                 updatedAt = now,
                 nextAttemptAt = nextAttempt(status, attempts, now),
-                lastError = outcome.error?.message,
+                lastError = lastError,
             ),
         )
-        if (status == MatchStatus.ACCEPTED) apply(row.id, best!!.candidate.ref)
-        else if (previous?.status == MatchStatus.ACCEPTED.name) dao.deleteItemMetadata(row.id) // inputs changed: old metadata no longer trusted
-        return outcome
+        return finalOutcome
     }
 
     private suspend fun input(row: MatchWorkRow): MatchInput = MatchInput(
@@ -131,7 +143,7 @@ class LibraryMetadataService @Inject constructor(
     /** Fetches and stores details for an accepted/confirmed ref. */
     private suspend fun apply(itemId: Long, ref: MetadataRef): AppResult<Unit> {
         val now = clock.nowMillis()
-        val item = library.item(itemId) ?: return AppResult.Err(AppError.NotFound("item $itemId"))
+        library.item(itemId) ?: return AppResult.Err(AppError.NotFound("item $itemId"))
         val entity = when (ref.type) {
             MetadataType.MOVIE -> when (val r = manager.movie(ref, settings.language)) {
                 is AppResult.Err -> return r
@@ -150,12 +162,15 @@ class LibraryMetadataService @Inject constructor(
                 }
             }
         }
-        db.withTransaction {
+        val stored = db.withTransaction {
+            val freshItem = library.item(itemId) ?: return@withTransaction false
             dao.putItemMetadata(entity)
             // Official and original titles become searchable next to the file-derived ones.
             val extra = listOfNotNull(entity.title, entity.originalTitle).map(::searchKey)
-            dao.setItemSearchText(itemId, (item.searchText.split(' ') + extra.flatMap { it.split(' ') }).distinct().joinToString(" "))
+            dao.setItemSearchText(itemId, (freshItem.searchText.split(' ') + extra.flatMap { it.split(' ') }).distinct().joinToString(" "))
+            true
         }
+        if (!stored) return AppResult.Err(AppError.NotFound("item $itemId"))
         if (ref.type == MetadataType.SERIES) applyEpisodes(itemId, MetadataRef(ProviderId(entity.provider), MetadataType.SERIES, entity.externalId, entity.imdbId))
         return AppResult.Ok(Unit)
     }
@@ -195,22 +210,25 @@ class LibraryMetadataService @Inject constructor(
     }
 
     /** The user picks a candidate: applied, locked against automatic changes. */
-    suspend fun confirm(itemId: Long, ref: MetadataRef): AppResult<Unit> {
-        val item = library.item(itemId) ?: return AppResult.Err(AppError.NotFound("item $itemId"))
+    suspend fun confirm(itemId: Long, ref: MetadataRef): AppResult<Unit> = mutex.withLock {
+        val item = library.item(itemId) ?: return@withLock AppResult.Err(AppError.NotFound("item $itemId"))
         val applied = apply(itemId, ref)
-        if (applied is AppResult.Err) return applied
+        if (applied is AppResult.Err) return@withLock applied
         val now = clock.nowMillis()
-        dao.putMatch(
-            MetadataMatchEntity(itemId, MatchStatus.MANUAL.name, ref.provider.value, ref.id, ref.type.name, ref.imdbId, 1.0,
-                dao.match(itemId)?.candidates ?: "[]", "${item.kind}|${item.title}|${item.year ?: ""}", 0, now, now, null, null),
-        )
-        dao.lockItem(itemId)
-        return AppResult.Ok(Unit)
+        db.withTransaction {
+            val fresh = library.item(itemId) ?: item
+            dao.putMatch(
+                MetadataMatchEntity(itemId, MatchStatus.MANUAL.name, ref.provider.value, ref.id, ref.type.name, ref.imdbId, 1.0,
+                    dao.match(itemId)?.candidates ?: "[]", "${fresh.kind}|${fresh.title}|${fresh.year ?: ""}", 0, now, now, null, null),
+            )
+            dao.lockItem(itemId)
+        }
+        AppResult.Ok(Unit)
     }
 
     /** The user says none of the candidates is right: no metadata, never auto-matched again. */
-    suspend fun reject(itemId: Long) {
-        val item = library.item(itemId) ?: return
+    suspend fun reject(itemId: Long) = mutex.withLock {
+        val item = library.item(itemId) ?: return@withLock
         val now = clock.nowMillis()
         db.withTransaction {
             dao.deleteItemMetadata(itemId)
@@ -223,15 +241,18 @@ class LibraryMetadataService @Inject constructor(
     }
 
     /** Re-applies metadata older than [maxAgeMillis] for matched items (uses the cache TTLs). */
-    suspend fun refreshStale(maxAgeMillis: Long = 30L * 24 * 60 * 60 * 1000, limit: Int = 20): Int {
+    suspend fun refreshStale(maxAgeMillis: Long = 30L * 24 * 60 * 60 * 1000, limit: Int = 20): Int = mutex.withLock {
         val ids = dao.staleItemMetadata(clock.nowMillis() - maxAgeMillis, limit)
         var done = 0
         for (id in ids) {
             val m = dao.match(id) ?: continue
-            val ref = MetadataRef(ProviderId(m.provider ?: continue), MetadataType.valueOf(m.externalType ?: continue), m.externalId ?: continue, m.imdbId)
+            val provider = m.provider ?: continue
+            val type = m.externalType?.let { runCatching { MetadataType.valueOf(it) }.getOrNull() } ?: continue
+            val externalId = m.externalId ?: continue
+            val ref = MetadataRef(ProviderId(provider), type, externalId, m.imdbId)
             if (apply(id, ref) is AppResult.Ok) done++
         }
-        return done
+        done
     }
 
     fun decodeCandidates(encoded: String): List<ScoredCandidate> =

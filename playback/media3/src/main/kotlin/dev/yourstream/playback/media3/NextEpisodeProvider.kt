@@ -20,6 +20,7 @@ class NextEpisodeProvider(
         val episodeId = target.episodeId ?: return null
         val next = episodes.nextEpisode(episodeId) ?: return null
         val media = (resolver.resolve(next.target) as? AppResult.Ok)?.value ?: return null
+        if (media.isLocal || media.fileId <= 0 || media.isSplit) return null
         return PrefetchCandidate(media.fileId, media.sizeBytes, media.durationMs, next.label)
     }
 }

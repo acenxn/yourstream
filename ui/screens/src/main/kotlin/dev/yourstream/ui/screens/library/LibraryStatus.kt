@@ -122,7 +122,7 @@ data class LibraryStatus(
             chats: List<ChatIndexStatus>, matchCounts: Map<String, Int>, titles: Int, movies: Int, series: Int, providers: List<String>,
             policy: IndexingPolicy = IndexingPolicy(),
         ): LibraryStatus {
-            val enabled = chats.filter { it.enabled }
+            val enabled = chats.filter { it.enabled && !dev.yourstream.media.api.LocalSourceIds.isLocal(it.chatId) }
             fun n(vararg s: MatchStatus) = s.sumOf { matchCounts[it.name] ?: 0 }
             return LibraryStatus(
                 sources = enabled.map { c ->

@@ -23,10 +23,12 @@ import java.time.Year
 class IntentParser(
     genres: Set<String> = QueryParser.DEFAULT_GENRES,
     private val currentYear: () -> Int = { Year.now().value },
+    private val dynamicGenres: () -> Set<String> = { emptySet() },
 ) {
-    private val genreNames = genres + QueryParser.DEFAULT_GENRES
+    private val baseGenres = genres + QueryParser.DEFAULT_GENRES
 
     fun parse(input: String): Interpretation {
+        val genreNames = baseGenres + dynamicGenres()
         val notes = mutableListOf<String>()
         val s = Sentence(normalize(input))
         // Leading command verbs ("show me …", "find …") so "show" is not read as "TV show".
@@ -62,6 +64,8 @@ class IntentParser(
         season?.let { notes += "season $it" }
         episode?.let { notes += "episode $it" }
         s.take(Regex("\\bof season\\b|\\bof episode\\b"))
+        // Snapshot after play cue + season/episode so titles like "play It" or "play War" are preserved if later steps consume them.
+        val playTitleFallback = if (intent == Intent.PLAY) s.words().joinToString(" ").ifEmpty { null } else null
 
         // 3. Years and ranges.
         var yearFrom: Int? = null
@@ -71,7 +75,10 @@ class IntentParser(
         when {
             s.take(Regex("\\b(?:between|from) $year (?:and|to|-) $year\\b"))?.let { range(it[1].toInt(), it[2].toInt(), "years ${it[1]}–${it[2]}") } != null -> Unit
             s.take(Regex("\\b$year to $year\\b"))?.let { range(it[1].toInt(), it[2].toInt(), "years ${it[1]}–${it[2]}") } != null -> Unit
-            s.take(Regex("\\b(?:after|since|newer than) $year\\b"))?.let { range(it[1].toInt() + if (it[0].startsWith("after")) 1 else 0, null, "from ${it[1]}") } != null -> Unit
+            s.take(Regex("\\b(?:after|since|newer than) $year\\b"))?.let {
+                val exclusive = it[0].startsWith("after") || it[0].startsWith("newer than")
+                range(it[1].toInt() + if (exclusive) 1 else 0, null, "from ${it[1]}")
+            } != null -> Unit
             s.take(Regex("\\b(?:before|older than) $year\\b"))?.let { range(null, it[1].toInt() - 1, "before ${it[1]}") } != null -> Unit
             s.take(Regex("\\b(?:the )?((?:19|20)?\\d0)s\\b"))?.let { m ->
                 val d = m[1].toInt().let { if (it < 100) (if (it >= 30) 1900 + it else 2000 + it) else it }
@@ -104,8 +111,11 @@ class IntentParser(
         )
         sorts.firstOrNull { s.has(it.first) }?.let { (p, so) -> s.take(p); sort = so; reversed = p == "oldest"; notes += "\"$p\" → sort by ${so.name.lowercase().replace('_', ' ')}" }
         var limit: Int? = null
-        s.take(Regex("\\b(?:top|first|only) (\\d{1,3})\\b"))?.let { limit = it[1].toInt() }
-        if (limit == null) Regex("\\b(\\d{1,3}) (?=movies|films|shows|series|episodes|cartoons|videos)").find(s.text)?.let { m -> limit = m.groupValues[1].toInt(); s.text = s.text.replaceRange(m.range, " ") }
+        s.take(Regex("\\b(?:top|first|only) (\\d{1,3})\\b"))?.let { limit = it[1].toInt().coerceAtLeast(1) }
+        if (limit == null) Regex("\\b(\\d{1,3}) (?=movies|films|shows|series|episodes|cartoons|videos)").find(s.text)?.let { m ->
+            limit = m.groupValues[1].toInt().coerceAtLeast(1)
+            s.text = s.text.replaceRange(m.range, " ")
+        }
         limit?.let { notes += "limit $it" }
         var minResolution: Int? = null
         listOf("4k" to 2160, "uhd" to 2160, "2160p" to 2160, "full hd" to 1080, "1080p" to 1080, "720p" to 720, "in hd" to 720, "hd" to 720)
@@ -138,7 +148,11 @@ class IntentParser(
         // 9. Filler.
         s.removeWords(FILLER)
         // Connectors stay inside a title ("tom and jerry") but not at its ends ("tamil and telugu").
-        val title = s.words().dropWhile { it in CONNECTORS }.dropLastWhile { it in CONNECTORS }.joinToString(" ").ifEmpty { null }
+        var title = s.words().dropWhile { it in CONNECTORS }.dropLastWhile { it in CONNECTORS }.joinToString(" ").ifEmpty { null }
+        if (title == null && intent == Intent.PLAY && playTitleFallback != null) {
+            title = playTitleFallback
+            genres.clear()
+        }
         title?.let { notes += "title \"$it\"" }
 
         // Intent from the entities when no cue was given.
@@ -182,7 +196,7 @@ class IntentParser(
             "haven't" to "have not", "hasn't" to "has not", "didn't" to "did not", "don't" to "do not", "doesn't" to "does not",
             "can't" to "can not", "won't" to "will not", "i've" to "i have", "i'm" to "i am", "what's" to "what is", "let's" to "let us",
             "isn't" to "is not", "aren't" to "are not", "wasn't" to "was not", "i'd" to "i would",
-        )
+        ).map { (a, b) -> Regex("\\b${Regex.escape(a)}\\b") to b }
         private val NUMBER_WORDS = listOf(
             "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen",
             "sixteen", "seventeen", "eighteen", "nineteen", "twenty",
@@ -210,7 +224,7 @@ class IntentParser(
 
         fun normalize(input: String): String {
             var t = input.lowercase().replace('’', '\'').replace('‘', '\'')
-            for ((a, b) in CONTRACTIONS) t = t.replace(a, b)
+            for ((regex, replacement) in CONTRACTIONS) t = regex.replace(t, replacement)
             t = t.replace(Regex("[?!.,;:\"()\\[\\]]"), " ").replace("'s ", " ").replace("'", "")
             // "season two", "second season", "episode ten", "tenth episode" → digits.
             t = Regex("\\b(season|episode|ep|part) (${NUMBER_WORDS.keys.joinToString("|")})\\b").replace(t) { "${it.groupValues[1]} ${NUMBER_WORDS[it.groupValues[2]]}" }

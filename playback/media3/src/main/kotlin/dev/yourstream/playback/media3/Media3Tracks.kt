@@ -74,10 +74,22 @@ object Media3Tracks {
         player.trackSelectionParameters = b.build()
     }
 
+    /** Clears per-item track overrides and re-enables text tracks before starting a new media item. */
+    fun resetOverrides(player: ExoPlayer) {
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .build()
+    }
+
     /** Before tracks are known: let ExoPlayer's own selector lean the same way (avoids a visible switch). */
     fun presetLanguages(player: ExoPlayer, prefs: LanguagePreferences) {
         val p = prefs.normalized()
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
             .setPreferredAudioLanguages(*(p.audio + listOfNotNull(p.fallbackLanguage)).distinct().toTypedArray())
             .setPreferredTextLanguages(*p.subtitles.toTypedArray())
             .build()

@@ -99,9 +99,14 @@ class RoomWatchIntelligence @Inject constructor(
     override fun recentlyWatched(limit: Int): Flow<List<RecentEntry>> = live { recentlyWatchedNow(limit) }
 
     suspend fun recentlyWatchedNow(limit: Int = 30): List<RecentEntry> =
-        facts(dao.watchedItemIds(limit * 2)).filter { !it.row.hidden && it.row.lastWatchedAt != null }.take(limit).map { f ->
-            RecentEntry(f.summary, f.episodes.filter { it.started }.maxByOrNull { it.lastWatchedAt ?: 0 }, f.row.lastWatchedAt ?: 0)
-        }
+        facts(dao.watchedItemIds(maxOf(MAX_TRACKED, limit * 2)))
+            .filter { !it.row.hidden && it.row.lastWatchedAt != null }
+            .take(limit)
+            .map { f ->
+                val lastEp = f.episodes.filter { it.started }
+                    .maxWithOrNull(compareBy<EpisodeProgress> { it.lastWatchedAt ?: Long.MIN_VALUE }.then(Progress.WATCH_ORDER))
+                RecentEntry(f.summary, lastEp, f.row.lastWatchedAt ?: 0)
+            }
 
     override fun recentlyAdded(limit: Int, kinds: Set<LibraryKind>): Flow<List<AddedEntry>> = live { recentlyAddedNow(limit, kinds) }
 

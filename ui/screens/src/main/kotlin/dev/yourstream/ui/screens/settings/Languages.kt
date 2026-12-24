@@ -45,7 +45,15 @@ class LanguagesViewModel @Inject constructor(private val store: TrackPreferenceS
     private val _state = MutableStateFlow(LanguagesUiState())
     val state: StateFlow<LanguagesUiState> = _state.asStateFlow()
 
-    init { viewModelScope.launch { _state.value = LanguagesUiState(UiState.Content(store.preferences())) } }
+    init {
+        viewModelScope.launch {
+            val loaded = runCatching { store.preferences() }.getOrElse { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                LanguagePreferences()
+            }
+            _state.value = LanguagesUiState(UiState.Content(loaded))
+        }
+    }
 
     fun onAction(action: LanguagesAction) {
         val p = (_state.value.prefs as? UiState.Content)?.value ?: return
@@ -55,7 +63,11 @@ class LanguagesViewModel @Inject constructor(private val store: TrackPreferenceS
             is LanguagesAction.SetSubtitleMode -> p.copy(subtitleMode = action.mode)
         }
         _state.value = _state.value.copy(prefs = UiState.Content(updated))
-        viewModelScope.launch { store.setPreferences(updated) }
+        viewModelScope.launch {
+            runCatching { store.setPreferences(updated) }.onFailure { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+            }
+        }
     }
 }
 

@@ -123,4 +123,17 @@ class CatalogAddonsRefreshTest {
         assertEquals(listOf("Beta"), store.addons.value.map { it.name })
         assertNull(store.refresh("custom:unknown"), "unknown add-on")
     }
+
+    @Test
+    fun addonNamesWithControlCharactersAreSanitizedBeforePersistence() = runTest {
+        val url = "https://gamma.example.com/manifest.json"
+        manifests[url] = "Gamma\tInjected\nhttps://evil.example.com/manifest.json\tEvil\t1\tstremio"
+        val store = store()
+        val added = assertIs<AppResult.Ok<CatalogAddon>>(store.add(url)).value
+        assertEquals(false, added.name.contains('\t'))
+        assertEquals(false, added.name.contains('\n'))
+        val reloaded = store().addons.value
+        assertEquals(1, reloaded.size, "newline/tab in manifest name must not inject extra add-on entries")
+        assertEquals(added.name, reloaded.single().name)
+    }
 }

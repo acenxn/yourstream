@@ -26,7 +26,8 @@ class QueryParser(private val genres: Set<String> = DEFAULT_GENRES) {
             val op = OPERATOR.matchEntire(part)
             if (op == null) { rest.append(part).append(' '); continue }
             val (key, value) = op.destructured
-            filters = applyOperator(filters, key.lowercase(), value, chatWords)
+            val applied = applyOperator(filters, key.lowercase(), value, chatWords)
+            if (applied != null) filters = applied else rest.append(part).append(' ')
         }
         // 2. Structured patterns on lower-case words before normalization splits them.
         val words = rest.toString().lowercase().split(Regex("\\s+")).filter { it.isNotBlank() }.toMutableList()
@@ -79,26 +80,29 @@ class QueryParser(private val genres: Set<String> = DEFAULT_GENRES) {
 
     private fun genreOf(word: String): String? = GENRE_SYNONYMS[word]?.takeIf { it in genres } ?: word.takeIf { it in genres }
 
-    private fun applyOperator(f: SearchFilters, key: String, value: String, chatWords: MutableList<String>): SearchFilters = when (key) {
-        "lang", "language", "audio" -> LanguageCatalog.normalizeCode(value)?.let { f.copy(languages = f.languages + it) } ?: f
-        "genre" -> f.copy(genres = f.genres + (GENRE_SYNONYMS[SearchText.normalize(value)] ?: SearchText.normalize(value)))
+    private fun applyOperator(f: SearchFilters, key: String, value: String, chatWords: MutableList<String>): SearchFilters? = when (key) {
+        "lang", "language", "audio" -> LanguageCatalog.normalizeCode(value)?.let { f.copy(languages = f.languages + it) }
+        "genre" -> SearchText.normalize(value).takeIf { it.isNotEmpty() }?.let { g -> f.copy(genres = f.genres + (GENRE_SYNONYMS[g] ?: g)) }
         "year" -> {
             val range = value.split('-').mapNotNull { it.toIntOrNull() }
-            if (range.size == 2) f.copy(yearFrom = range[0], yearTo = range[1]) else range.firstOrNull()?.let { f.copy(yearFrom = it, yearTo = it) } ?: f
+            if (range.size == 2) f.copy(yearFrom = range[0], yearTo = range[1]) else range.firstOrNull()?.let { f.copy(yearFrom = it, yearTo = it) }
         }
-        "season", "s" -> value.toIntOrNull()?.let { f.copy(season = it) } ?: f
-        "res", "resolution" -> (RESOLUTIONS[value.lowercase()] ?: value.removeSuffix("p").toIntOrNull())?.let { f.copy(minResolution = it) } ?: f
-        "quality" -> QUALITIES[value.lowercase().replace("-", "").replace(".", "")]?.let { f.copy(qualities = f.qualities + it) } ?: f
-        "kind", "type" -> KINDS[value.lowercase()]?.let { f.copy(kinds = f.kinds + it) } ?: f
-        "provider" -> f.copy(providers = f.providers + value.lowercase())
+        "season", "s" -> value.toIntOrNull()?.let { f.copy(season = it) }
+        "res", "resolution" -> (RESOLUTIONS[value.lowercase()] ?: value.removeSuffix("p").toIntOrNull())?.let { f.copy(minResolution = it) }
+        "quality" -> QUALITIES[value.lowercase().replace("-", "").replace(".", "")]?.let { f.copy(qualities = f.qualities + it) }
+        "kind", "type" -> KINDS[value.lowercase()]?.let { f.copy(kinds = f.kinds + it) }
+        "provider" -> value.lowercase().takeIf { it.isNotBlank() }?.let { f.copy(providers = f.providers + it) }
         "watched" -> when (value.lowercase()) {
             "yes", "true", "1" -> f.copy(watch = WatchState.WATCHED)
             "no", "false", "0" -> f.copy(watch = WatchState.UNWATCHED)
             "partial", "progress" -> f.copy(watch = WatchState.IN_PROGRESS)
-            else -> f
+            else -> null
         }
-        "in", "chat", "channel" -> { chatWords += SearchText.tokens(value.replace('_', ' ')); f }
-        else -> f
+        "in", "chat", "channel" -> {
+            val tokens = SearchText.tokens(value.replace('_', ' '))
+            if (tokens.isEmpty()) null else { chatWords += tokens; f }
+        }
+        else -> null
     }
 
     companion object {

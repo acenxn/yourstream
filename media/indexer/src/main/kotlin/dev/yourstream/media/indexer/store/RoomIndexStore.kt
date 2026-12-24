@@ -82,12 +82,23 @@ class RoomIndexStore @Inject constructor(
                     duplicateKind = if (fileChanged) null else existing.duplicateKind,
                 ),
             )
+            if (fileChanged) dissolveDependents(id)
             needsDuplicateCheck = fileChanged || existing.isDeleted
             outcome = if (fileChanged || existing.isDeleted) WriteResult(updated = 1) else WriteResult(unchanged = 1)
         }
         media.upsertParsed(item.parsed.toEntity(id))
         if (needsDuplicateCheck) resolveDuplicate(id, item.fileUniqueId, item.fingerprint)
         return outcome
+    }
+
+    private suspend fun dissolveDependents(canonicalId: Long) {
+        val survivors = media.dependentsOf(canonicalId)
+        if (survivors.isEmpty()) return
+        survivors.forEach { media.setCanonical(it, null, null) }
+        for (survivor in survivors) {
+            val key = media.duplicateKey(survivor) ?: continue
+            resolveDuplicate(survivor, key.fileUniqueId, key.fingerprint)
+        }
     }
 
     /**
@@ -128,13 +139,7 @@ class RoomIndexStore @Inject constructor(
                 // oldest first, so the oldest becomes canonical and every kind (EXACT or
                 // PROBABLE) again describes the relation to the new canonical row.
                 for (deletedId in ids) {
-                    val survivors = media.dependentsOf(deletedId)
-                    if (survivors.isEmpty()) continue
-                    survivors.forEach { media.setCanonical(it, null, null) }
-                    for (survivor in survivors) {
-                        val key = media.duplicateKey(survivor) ?: continue
-                        resolveDuplicate(survivor, key.fileUniqueId, key.fingerprint)
-                    }
+                    dissolveDependents(deletedId)
                 }
             }
             count
@@ -154,12 +159,28 @@ class RoomIndexStore @Inject constructor(
             UntitledFile(it.id, it.messageId, it.messageDate, it.fileName, it.caption, it.audioTitle, it.audioPerformer, it.chatTitle)
         }
 
-    override suspend fun applyContext(file: UntitledFile, context: String) = db.withTransaction {
-        media.setContextCaption(file.id, context)
-        if (context.isNotBlank()) {
-            val parsed = dev.yourstream.media.parser.ParsedMediaMapper.parse(file.fileName, file.caption, file.chatTitle, context)
-            media.upsertParsed(parsed.toEntity(file.id))
-            media.setSearchTitle(file.id, dev.yourstream.media.parser.MediaNormalizer.searchTitle(parsed, file.audioTitle, file.audioPerformer))
+    override suspend fun applyContext(file: UntitledFile, context: String) =
+        applyContexts(listOf(file to context))
+
+    override suspend fun applyContexts(updates: List<Pair<UntitledFile, String>>) {
+        if (updates.isEmpty()) return
+        val prepared = updates.map { (file, context) ->
+            val parsed = if (context.isNotBlank()) {
+                val p = dev.yourstream.media.parser.ParsedMediaMapper.parse(file.fileName, file.caption, file.chatTitle, context)
+                p.toEntity(file.id) to dev.yourstream.media.parser.MediaNormalizer.searchTitle(p, file.audioTitle, file.audioPerformer)
+            } else {
+                null
+            }
+            Triple(file.id, context, parsed)
+        }
+        db.withTransaction {
+            for ((id, context, parsed) in prepared) {
+                media.setContextCaption(id, context)
+                if (parsed != null) {
+                    media.upsertParsed(parsed.first)
+                    media.setSearchTitle(id, parsed.second)
+                }
+            }
         }
     }
 

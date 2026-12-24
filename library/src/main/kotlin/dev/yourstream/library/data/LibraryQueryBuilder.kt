@@ -96,17 +96,25 @@ object LibraryQueryBuilder {
     }
 
     private val LATIN_MARKS = Regex("(?<=\\p{IsLatin})\\p{Mn}+")
+    private val STANDALONE_MARKS = Regex("(?<![\\p{L}\\p{N}\\p{M}])\\p{M}+")
     private val NON_WORD = Regex("[^\\p{L}\\p{N}\\p{M}]+")
 
     /** "Tom & Jérry" → "tom* and* jerry*". Only letters/digits survive: no FTS syntax injection. */
     fun ftsMatch(text: String): String? {
-        val terms = normalize(text).split(' ').filter { it.isNotEmpty() }.take(8)
+        val terms = normalize(text)
+            .split(' ')
+            .filter { token -> token.isNotEmpty() && token.any(Char::isLetterOrDigit) }
+            .take(8)
         return if (terms.isEmpty()) null else terms.joinToString(" ") { "$it*" }
     }
 
     fun normalize(text: String): String {
         val folded = Normalizer.normalize(LATIN_MARKS.replace(Normalizer.normalize(text, Normalizer.Form.NFKD), ""), Normalizer.Form.NFC)
-        return NON_WORD.replace(folded.lowercase(Locale.ROOT).replace("&", " and ").replace("'", ""), " ").trim()
+        val cleaned = STANDALONE_MARKS.replace(folded, "")
+        return NON_WORD.replace(
+            cleaned.lowercase(Locale.ROOT).replace("&", " and ").replace("'", "").replace("\u2019", ""),
+            " ",
+        ).trim()
     }
 
     /** "The Matrix" → "matrix"; used for alphabetical order. */

@@ -66,7 +66,13 @@ object DatabaseOpener {
             backup = backup(file, onDisk)
             log("Upgrading database v$onDisk → v$CURRENT_VERSION (backup ${backup?.name ?: "failed"})", null)
         }
-        val first = runCatching { build(context, name).also { it.openHelper.writableDatabase } }
+        var candidate: YourStreamDatabase? = null
+        val first = runCatching {
+            build(context, name).also {
+                candidate = it
+                it.openHelper.writableDatabase
+            }
+        }
         first.getOrNull()?.let { db ->
             if (quarantinedEarly != null) {
                 return db to DatabaseOpenReport(DatabaseOpenReport.Outcome.RECREATED, null, CURRENT_VERSION, quarantined = quarantinedEarly,
@@ -81,6 +87,7 @@ object DatabaseOpener {
         }
 
         val error = first.exceptionOrNull()!!
+        runCatching { candidate?.close() }
         log("Database could not be opened (v${onDisk ?: "?"}): ${error::class.java.simpleName}: ${error.message}", error)
         val quarantined = quarantine(file)
         val db = build(context, name).also { it.openHelper.writableDatabase }
@@ -132,9 +139,26 @@ object DatabaseOpener {
         if (!file.exists()) return null
         val dir = File(file.parentFile, "quarantine").apply { mkdirs() }
         val target = File(dir, "${file.name}.${System.currentTimeMillis()}")
-        companions(file).filter { it.exists() }.forEach { f -> check(f.renameTo(File(target.path + f.name.removePrefix(file.name)))) { "could not move ${f.name}" } }
+        check(moveOrCopyAndDelete(file, target)) { "could not move ${file.name}" }
+        // Move companion WAL/SHM/journal files alongside the main file; never leave stale ones behind.
+        for (suffix in listOf("-wal", "-shm", "-journal")) {
+            val companion = File(file.path + suffix)
+            if (!companion.exists()) continue
+            val dest = File(target.path + suffix)
+            if (!moveOrCopyAndDelete(companion, dest)) {
+                companion.delete()
+            }
+        }
         target
     }.getOrNull()
+
+    private fun moveOrCopyAndDelete(src: File, dst: File): Boolean {
+        if (src.renameTo(dst)) return true
+        return runCatching {
+            src.copyTo(dst, overwrite = true)
+            src.delete()
+        }.getOrDefault(false)
+    }
 
     fun backups(context: Context, name: String = YourStreamDatabase.NAME): List<File> =
         File(context.getDatabasePath(name).parentFile, "backups").listFiles()?.filter { !it.name.endsWith("-wal") && !it.name.endsWith("-shm") }?.sortedByDescending { it.lastModified() }.orEmpty()
@@ -181,10 +205,20 @@ object DatabaseSalvage {
         return copied
     }
 
-    /** One bad row must not lose the whole table. */
+    /** One bad row must not lose the whole table; batched in 500-row transactions for speed. */
     private fun rowByRow(db: SupportSQLiteDatabase, t: String, cols: String) {
         val rowids = db.query("SELECT rowid FROM old.`$t`").use { c -> List(c.count) { c.moveToNext(); c.getLong(0) } }
-        rowids.forEach { id -> runCatching { db.execSQL("INSERT OR IGNORE INTO main.`$t` ($cols) SELECT $cols FROM old.`$t` WHERE rowid = $id") } }
+        for (chunk in rowids.chunked(500)) {
+            db.beginTransaction()
+            try {
+                for (id in chunk) {
+                    runCatching { db.execSQL("INSERT OR IGNORE INTO main.`$t` ($cols) SELECT $cols FROM old.`$t` WHERE rowid = $id") }
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
     }
 
     private fun names(db: SupportSQLiteDatabase, sql: String) = db.query(sql).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
@@ -255,11 +289,24 @@ object DatabaseIntegrity {
     }
 
     fun deleteForeignKeyViolations(db: SupportSQLiteDatabase): Int {
-        val rows = runCatching {
-            db.query("PRAGMA foreign_key_check").use { c -> buildList { while (c.moveToNext()) add(c.getString(0) to c.getLong(1)) } }
-        }.getOrDefault(emptyList())
-        rows.forEach { (table, rowid) -> runCatching { db.execSQL("DELETE FROM `$table` WHERE rowid = ?", arrayOf(rowid)) } }
-        return rows.size
+        var total = 0
+        repeat(5) {
+            val rows = runCatching {
+                db.query("PRAGMA foreign_key_check").use { c ->
+                    buildList { while (c.moveToNext()) add(c.getString(0) to c.getLong(1)) }
+                }
+            }.getOrDefault(emptyList()).distinct()
+            if (rows.isEmpty()) return total
+            var deleted = 0
+            rows.forEach { (table, rowid) ->
+                if (runCatching { db.execSQL("DELETE FROM `$table` WHERE rowid = ?", arrayOf(rowid)) }.isSuccess) {
+                    deleted++
+                }
+            }
+            total += deleted
+            if (deleted == 0) return total
+        }
+        return total
     }
 
     fun rebuildIndexes(db: SupportSQLiteDatabase) {

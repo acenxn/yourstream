@@ -11,13 +11,19 @@ import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.get
 import io.ktor.client.statement.HttpResponse
-import io.ktor.client.statement.bodyAsText
+import io.ktor.client.statement.bodyAsChannel
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
+import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.json.Json
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.net.SocketTimeoutException
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 
 /** Lenient JSON: providers add fields at any time. */
 val ProviderJson: Json = Json {
@@ -61,10 +67,14 @@ object HttpClients {
     }
 }
 
+private const val MAX_JSON_BYTES = 16 * 1024 * 1024
+
+private class ResponseTooLargeException(message: String) : Exception(message)
+
 /**
  * GET + decode with every failure mapped to an [AppError]:
- * 429 → RateLimited (Retry-After honoured), 401/403 → NotConfigured (bad key), 404 → NotFound,
- * other 4xx/5xx → Remote, IO problems → Network, timeouts → Timeout, bad JSON → Unknown.
+ * 429 → RateLimited (Retry-After honoured), 401 → NotConfigured (bad key), 404 → NotFound,
+ * other 4xx/5xx (including 403) → Remote, IO problems → Network, timeouts → Timeout, bad/oversized JSON → Unknown.
  */
 suspend fun <T> HttpClient.getJson(
     url: String,
@@ -74,14 +84,20 @@ suspend fun <T> HttpClient.getJson(
     val response: HttpResponse = get(url, block)
     when {
         response.status == HttpStatusCode.TooManyRequests -> AppResult.Err(AppError.RateLimited(retryAfterSeconds(response)))
-        response.status == HttpStatusCode.Unauthorized || response.status == HttpStatusCode.Forbidden ->
+        response.status == HttpStatusCode.Unauthorized ->
             AppResult.Err(AppError.NotConfigured("Rejected by ${response.call.request.url.host} (${response.status.value}): check the API key"))
         response.status == HttpStatusCode.NotFound -> AppResult.Err(AppError.NotFound("Not found: ${response.call.request.url.encodedPath}"))
         response.status.value !in 200..299 -> AppResult.Err(AppError.Remote(response.status.value, response.status.description))
-        else -> AppResult.Ok(ProviderJson.decodeFromString(deserializer, response.bodyAsText()))
+        else -> AppResult.Ok(ProviderJson.decodeFromString(deserializer, readBodyCapped(response)))
     }
 } catch (e: io.ktor.client.plugins.HttpRequestTimeoutException) {
     AppResult.Err(AppError.Timeout(url.substringBefore('?')))
+} catch (e: SocketTimeoutException) {
+    AppResult.Err(AppError.Timeout(url.substringBefore('?')))
+} catch (e: io.ktor.client.network.sockets.ConnectTimeoutException) {
+    AppResult.Err(AppError.Timeout(url.substringBefore('?')))
+} catch (e: ResponseTooLargeException) {
+    AppResult.Err(AppError.Unknown("Response from ${url.substringBefore('?')} exceeded limit: ${e.message}", e))
 } catch (e: kotlinx.serialization.SerializationException) {
     AppResult.Err(AppError.Unknown("Unexpected response from ${url.substringBefore('?')}: ${e.message}", e))
 } catch (e: IOException) {
@@ -93,5 +109,36 @@ suspend fun <T> HttpClient.getJson(
     AppResult.Err(AppError.Unknown("Request to ${url.substringBefore('?')} failed: ${e::class.simpleName}: ${e.message}", e))
 }
 
-private fun retryAfterSeconds(response: HttpResponse): Int =
-    response.headers["Retry-After"]?.trim()?.toIntOrNull()?.coerceIn(1, 3_600) ?: 10
+internal suspend fun readBodyCapped(response: HttpResponse, maxBytes: Int = MAX_JSON_BYTES): String {
+    val declared = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+    if (declared != null && declared > maxBytes) {
+        throw ResponseTooLargeException("Content-Length $declared > $maxBytes bytes")
+    }
+    val channel = response.bodyAsChannel()
+    val out = ByteArrayOutputStream()
+    val buf = ByteArray(16 * 1024)
+    var total = 0
+    while (true) {
+        val n = channel.readAvailable(buf, 0, buf.size)
+        if (n < 0) break
+        total += n
+        if (total > maxBytes) {
+            channel.cancel(ResponseTooLargeException("Response exceeded $maxBytes bytes"))
+            throw ResponseTooLargeException("Response exceeded $maxBytes bytes")
+        }
+        out.write(buf, 0, n)
+    }
+    return out.toByteArray().decodeToString()
+}
+
+internal fun parseRetryAfterSeconds(header: String?, nowMillis: Long = System.currentTimeMillis()): Int {
+    val raw = header?.trim()?.takeIf { it.isNotEmpty() } ?: return 10
+    raw.toIntOrNull()?.let { return it.coerceIn(1, 3_600) }
+    val delta = runCatching {
+        val targetMillis = ZonedDateTime.parse(raw, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli()
+        ((targetMillis - nowMillis) / 1000L).toInt()
+    }.getOrNull()
+    return delta?.coerceIn(1, 3_600) ?: 10
+}
+
+private fun retryAfterSeconds(response: HttpResponse): Int = parseRetryAfterSeconds(response.headers["Retry-After"])

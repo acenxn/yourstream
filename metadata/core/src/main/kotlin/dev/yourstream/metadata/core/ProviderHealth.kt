@@ -22,6 +22,7 @@ class ProviderHealth(clock: Clock) {
     fun canCall(id: ProviderId): Boolean = inner.canCall(id.value)
     fun onSuccess(id: ProviderId) = inner.onSuccess(id.value)
     fun onError(id: ProviderId, error: AppError) = inner.onError(id.value, error)
+    fun reset(id: ProviderId) = inner.reset(id.value)
 
     fun status(id: ProviderId): ProviderStatus = inner.status(id.value).let {
         ProviderStatus(id, ProviderState.valueOf(it.state.name), it.availableAt, it.consecutiveFailures, it.lastError)

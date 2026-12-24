@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -115,7 +116,9 @@ class TelegramFileStreamer(
      * cache decide whether to keep the partial copy.
      */
     suspend fun release(fileId: Int, cancelDownload: Boolean = true) {
-        val session = sessions.remove(fileId) ?: return
+        val session = sessions[fileId] ?: return
+        if (session.openStreams.get() > 0) return
+        if (!sessions.remove(fileId, session)) return
         if (cancelDownload && !session.file.isDownloadingCompleted) repo.cancelDownload(fileId)
         cache?.recordAndTrim(session.file, session.wasCompleteAtStart, activeFileIds = sessions.keys)
     }
@@ -148,7 +151,9 @@ class TelegramFileStreamer(
         private var requestedOffset = -1L
         private var requestedEnd = -1L
         private var lastRequestNanos = 0L
-        val requests = java.util.concurrent.CopyOnWriteArrayList<DownloadRequest>()
+        private val requestsLock = Any()
+        private val recentRequests = ArrayDeque<DownloadRequest>()
+        val requestCount = AtomicInteger()
         val bytesServed = AtomicLong()
         val waits = AtomicLong()
         val waitNanos = AtomicLong()
@@ -160,8 +165,16 @@ class TelegramFileStreamer(
         fun update(f: TelegramFile) {
             val previous = file
             file = f
-            version.value++
+            version.update { it + 1 }
             measure(previous, f)
+        }
+
+        private fun recordRequest(request: DownloadRequest) {
+            requestCount.incrementAndGet()
+            synchronized(requestsLock) {
+                if (recentRequests.size >= MAX_RECORDED_REQUESTS) recentRequests.removeFirst()
+                recentRequests.addLast(request)
+            }
         }
 
         /** Throughput samples for the network monitor: bytes that arrived since the last mark while downloading. */
@@ -184,7 +197,9 @@ class TelegramFileStreamer(
 
         private fun markRequest() = synchronized(this) { markNanos = ticker.nanos(); markBytes = file.downloadedSize }
 
-        internal fun forgetRequest() { requestedOffset = -1; requestedEnd = -1; lastRequestNanos = 0 }
+        internal suspend fun forgetRequest() = windowLock.withLock {
+            requestedOffset = -1; requestedEnd = -1; lastRequestNanos = 0
+        }
 
         /**
          * Sends the current request again, unchanged: a no-op for a healthy download, a restart for
@@ -241,16 +256,24 @@ class TelegramFileStreamer(
          */
         suspend fun maintainWindow(reader: Long, knownEnd: Long) {
             lastReader = reader
-            if (file.isDownloadingCompleted) return
-            val size = size
-            val win = effectiveWindow
-            val wantEnd = if (size >= 0) minOf(size, reader + win) else reader + win
-            val f = file
-            val frontier = f.downloadOffset + f.downloadedPrefixSize
-            // First byte at/after the reader that is not on the device yet.
-            val target = maxOf(reader, if (knownEnd in f.downloadOffset..frontier) frontier else knownEnd)
-            if (target >= wantEnd) return
+            val initialFile = file
+            if (initialFile.isDownloadingCompleted) return
+            val initialSize = size
+            val initialWin = effectiveWindow
+            val initialWantEnd = if (initialSize >= 0) minOf(initialSize, reader + initialWin) else reader + initialWin
+            val initialFrontier = initialFile.downloadOffset + initialFile.downloadedPrefixSize
+            val initialTarget = maxOf(reader, if (knownEnd in initialFile.downloadOffset..initialFrontier) initialFrontier else knownEnd)
+            if (initialTarget >= initialWantEnd) return
             windowLock.withLock {
+                val f = file
+                if (f.isDownloadingCompleted) return
+                val size = size
+                val win = effectiveWindow
+                val wantEnd = if (size >= 0) minOf(size, reader + win) else reader + win
+                val frontier = f.downloadOffset + f.downloadedPrefixSize
+                // First byte at/after the reader that is not on the device yet.
+                val target = maxOf(reader, if (knownEnd in f.downloadOffset..frontier) frontier else knownEnd)
+                if (target >= wantEnd) return
                 val now = ticker.nanos()
                 val fresh = now - lastRequestNanos < REQUEST_GRACE_NANOS
                 // Telegram's next byte: its reported frontier if it already follows our last request.
@@ -272,7 +295,7 @@ class TelegramFileStreamer(
                 if (extension) {
                     window = minOf(readAhead, (window * config.windowGrowth).toLong())
                     end = if (size >= 0) minOf(size, reader + effectiveWindow) else reader + effectiveWindow
-                } else if (requestedOffset >= 0 || requests.isNotEmpty()) {
+                } else if (requestedOffset >= 0 || requestCount.get() > 0) {
                     window = startWindow().coerceAtMost(readAhead)
                     end = if (size >= 0) minOf(size, reader + effectiveWindow) else reader + effectiveWindow
                 }
@@ -284,9 +307,15 @@ class TelegramFileStreamer(
                 requestedOffset = offset
                 requestedEnd = offset + limit
                 lastRequestNanos = now
-                requests += DownloadRequest(offset, limit, reader)
+                recordRequest(DownloadRequest(offset, limit, reader))
                 if (offset == target) markRequest()
-                when (val r = repo.download(fileId, config.priority, offset, limit)) {
+                val r = try {
+                    repo.download(fileId, config.priority, offset, limit)
+                } catch (t: Throwable) {
+                    requestedOffset = -1; requestedEnd = -1; lastRequestNanos = 0
+                    throw t
+                }
+                when (r) {
                     is AppResult.Ok -> refreshIfNewer(r.value)
                     is AppResult.Err -> {
                         requestedOffset = -1; requestedEnd = -1; lastRequestNanos = 0
@@ -313,8 +342,8 @@ class TelegramFileStreamer(
             try {
                 while (true) {
                     checkAvailable()
-                    maintainWindow(position, position)
                     val seen = version.value
+                    maintainWindow(position, position)
                     withTimeoutOrNull(config.pollIntervalMs) { version.first { it != seen } }
                     val available = prefixAt(position)
                     if (available > 0) {
@@ -351,12 +380,13 @@ class TelegramFileStreamer(
             totalDownloadedBytes = file.downloadedSize,
             bytesServed = bytesServed.get(),
             streamsOpened = opened.get(),
-            downloadRequests = requests.toList(),
+            downloadRequests = synchronized(requestsLock) { recentRequests.toList() },
             dataWaits = waits.get(),
             dataWaitMs = waitNanos.get() / 1_000_000,
             directReads = directReads.get(),
             partReads = partReads.get(),
             completed = file.isDownloadingCompleted,
+            requestCount = requestCount.get(),
         )
 
         internal val repository get() = repo
@@ -369,6 +399,7 @@ class TelegramFileStreamer(
         const val REQUEST_GRACE_NANOS = 1_000_000_000L
         /** Telegram downloads whole parts; its head may sit up to one part before our byte. */
         const val PART_SLACK = 1024L * 1024L
+        const val MAX_RECORDED_REQUESTS = 256
     }
 }
 
@@ -396,6 +427,8 @@ data class StreamStats(
     val directReads: Long,
     val partReads: Long,
     val completed: Boolean,
+    /** Total download requests issued (even when [downloadRequests] is capped). */
+    val requestCount: Int = downloadRequests.size,
 )
 
 /** Notified by the streamer; the network monitor measures throughput and latency from this. */

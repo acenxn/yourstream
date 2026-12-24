@@ -105,12 +105,15 @@ class TdlibTelegramClient @Inject constructor(
     }
 
     override suspend fun close(): AppResult<Unit> {
-        val client = td ?: return Unit.ok()
+        val client = instanceLock.withLock {
+            val current = td ?: return Unit.ok()
+            td = null
+            current
+        }
         val result = call("close", client, CLOSE_TIMEOUT) { close() }
         if (result is AppResult.Err) {
             // A wedged instance: forget it so a new one can be opened, and tell listeners.
             logger.w(TAG, "close failed (${result.error.message}); discarding instance")
-            instanceLock.withLock { if (td === client) td = null }
             _events.emit(TelegramEvent.AuthStateChanged(AuthState.Closed))
         }
         return Unit.ok()
@@ -191,7 +194,13 @@ class TdlibTelegramClient @Inject constructor(
                 }
             }
         } catch (e: TimeoutCancellationException) {
+            logger.w(TAG, "loadChats timed out after $LOAD_TIMEOUT")
             AppError.Timeout("loadChats").err()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            logger.e(TAG, "loadChats crashed", t)
+            AppError.Unknown("loadChats failed: ${t.message}", t).err()
         }
     }
 

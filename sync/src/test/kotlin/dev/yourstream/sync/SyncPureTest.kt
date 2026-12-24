@@ -48,6 +48,10 @@ class SyncPureTest {
 
         assertTrue(ProgressMerge.shouldApply(r("a", 10), null))
         assertFalse(ProgressMerge.shouldApply(r("a", 10), 10), "equal is not newer")
+        assertTrue(ProgressMerge.shouldApply(r("a", 10, pos = 10, done = true), 10, localCompleted = false, localPositionMs = 90), "finished beats unfinished on tie")
+        assertFalse(ProgressMerge.shouldApply(r("a", 10, pos = 90, done = false), 10, localCompleted = true, localPositionMs = 10), "unfinished does not overwrite finished on tie")
+        assertTrue(ProgressMerge.shouldApply(r("a", 10, pos = 80, done = false), 10, localCompleted = false, localPositionMs = 50), "further position beats earlier position on tie")
+        assertFalse(ProgressMerge.shouldApply(r("a", 10, pos = 50, done = false), 10, localCompleted = false, localPositionMs = 50), "identical state not reapplied")
     }
 
     @Test

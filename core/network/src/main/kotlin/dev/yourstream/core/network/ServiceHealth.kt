@@ -25,10 +25,10 @@ data class ServiceStatus(
 class ServiceHealth(private val clock: Clock) {
 
     private class Entry {
-        @Volatile var failures = 0
-        @Volatile var unavailableUntil = 0L
-        @Volatile var state = ServiceState.AVAILABLE
-        @Volatile var lastError: String? = null
+        var failures = 0
+        var unavailableUntil = 0L
+        var state = ServiceState.AVAILABLE
+        var lastError: String? = null
     }
 
     private val entries = ConcurrentHashMap<String, Entry>()
@@ -36,34 +36,55 @@ class ServiceHealth(private val clock: Clock) {
 
     fun canCall(id: String): Boolean {
         val e = entry(id)
-        if (clock.nowMillis() >= e.unavailableUntil) {
-            if (e.state != ServiceState.AVAILABLE) e.state = ServiceState.AVAILABLE
-            return true
+        return synchronized(e) {
+            if (clock.nowMillis() >= e.unavailableUntil) {
+                if (e.state != ServiceState.AVAILABLE) e.state = ServiceState.AVAILABLE
+                true
+            } else {
+                false
+            }
         }
-        return false
     }
 
     fun onSuccess(id: String) {
         val e = entry(id)
-        e.failures = 0; e.unavailableUntil = 0; e.state = ServiceState.AVAILABLE
+        synchronized(e) {
+            e.failures = 0
+            e.unavailableUntil = 0
+            e.state = ServiceState.AVAILABLE
+        }
+    }
+
+    /** Clears circuit-breaker state and failure history for [service] (e.g., after new credentials are saved). */
+    fun reset(service: String) {
+        entries[service]?.let { e ->
+            synchronized(e) {
+                e.failures = 0
+                e.unavailableUntil = 0L
+                e.state = ServiceState.AVAILABLE
+                e.lastError = null
+            }
+        }
     }
 
     fun onError(id: String, error: AppError) {
         val e = entry(id)
-        e.lastError = error.message
-        val now = clock.nowMillis()
-        when (error) {
-            is AppError.RateLimited -> {
-                e.state = ServiceState.COOLING_DOWN
-                e.unavailableUntil = now + error.retryAfterSeconds.coerceAtLeast(1) * 1000L
+        synchronized(e) {
+            e.lastError = error.message
+            val now = clock.nowMillis()
+            when (error) {
+                is AppError.RateLimited -> {
+                    e.state = ServiceState.COOLING_DOWN
+                    e.unavailableUntil = now + error.retryAfterSeconds.coerceAtLeast(1) * 1000L
+                }
+                is AppError.NotConfigured -> {
+                    e.state = ServiceState.DISABLED
+                    e.unavailableUntil = now + DISABLE_MILLIS
+                }
+                is AppError.Network, is AppError.Timeout, is AppError.Unknown -> trip(e, now)
+                is AppError.Remote -> if (error.isServerError) trip(e, now)
+                else -> Unit
             }
-            is AppError.NotConfigured -> {
-                e.state = ServiceState.DISABLED
-                e.unavailableUntil = now + DISABLE_MILLIS
-            }
-            is AppError.Network, is AppError.Timeout, is AppError.Unknown -> trip(e, now)
-            is AppError.Remote -> if (error.isServerError) trip(e, now)
-            else -> Unit
         }
     }
 
@@ -77,12 +98,19 @@ class ServiceHealth(private val clock: Clock) {
     }
 
     /** Seconds until [id] may be called again (≥ 1), for RateLimited answers while it is blocked. */
-    fun waitSeconds(id: String): Int = ((entry(id).unavailableUntil - clock.nowMillis()) / 1000).toInt().coerceAtLeast(1)
+    fun waitSeconds(id: String): Int {
+        val e = entry(id)
+        val until = synchronized(e) { e.unavailableUntil }
+        return ((until - clock.nowMillis()) / 1000).toInt().coerceAtLeast(1)
+    }
 
     fun status(id: String): ServiceStatus {
         val e = entry(id)
-        canCall(id)
-        return ServiceStatus(id, e.state, e.unavailableUntil.takeIf { it > clock.nowMillis() }, e.failures, e.lastError)
+        return synchronized(e) {
+            val now = clock.nowMillis()
+            if (now >= e.unavailableUntil && e.state != ServiceState.AVAILABLE) e.state = ServiceState.AVAILABLE
+            ServiceStatus(id, e.state, e.unavailableUntil.takeIf { it > now }, e.failures, e.lastError)
+        }
     }
 
     private companion object {

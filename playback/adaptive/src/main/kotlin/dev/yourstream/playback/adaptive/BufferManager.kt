@@ -171,19 +171,20 @@ class BufferManager(
         //    after repeated stalls): few, short stalls instead of many, or one huge wait.
         val remaining = sample.remainingMs ?: 600_000
         val recentStalls = rebuffers.size
-        val startCap = minOf(config.maxStartMs, maxBuffer * 8 / 10)
+        val startCap = minOf(config.maxStartMs, maxBuffer * 8 / 10).coerceAtLeast(1_000L)
         val start = when {
             headroom == null -> 2_000L
             headroom >= 3 -> 1_000L
             headroom >= 1.5 -> 2_000L
             headroom >= 1.1 -> 4_000L
             headroom >= 1.0 -> 6_000L // thin margin: jitter alone can stall
-            else -> ((1 - headroom) * minOf(remaining, config.startCoverMs)).toLong().coerceIn(6_000, startCap)
+            else -> ((1 - headroom) * minOf(remaining, config.startCoverMs)).toLong().coerceIn(minOf(6_000L, startCap), startCap)
         }.coerceAtMost(maxBuffer)
         val deficit = if (headroom == null) null else (1 - headroom).coerceAtLeast(if (headroom < 1.1) 0.05 else 0.0)
         val cover = config.resumeCoverMs * 1.5.pow(recentStalls)
+        val resumeCap = minOf(config.maxResumeMs, maxBuffer).coerceAtLeast(1_000L)
         val resume = (if (deficit == null || deficit == 0.0) maxOf(start * 2, 2_500) * 1.5.pow(recentStalls) else deficit * minOf(remaining.toDouble(), cover))
-            .toLong().coerceIn(2_500, minOf(config.maxResumeMs, maxBuffer))
+            .toLong().coerceIn(minOf(2_500L, resumeCap), resumeCap)
         if (recentStalls > 0) reasons += "$recentStalls recent stalls"
 
         // 3b. Exploration: several seeks in a short time = the user is looking for something. Keep the

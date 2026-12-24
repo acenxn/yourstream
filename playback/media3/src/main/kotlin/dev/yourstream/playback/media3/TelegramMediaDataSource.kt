@@ -60,7 +60,8 @@ class TelegramMediaDataSource(private val streamer: TelegramFileStreamer) : Base
         val s = blocking { streamer.open(ref.fileId, dataSpec.position, ref.hints) }
         stream = s
         bytesRemaining = when {
-            dataSpec.length != C.LENGTH_UNSET.toLong() -> dataSpec.length
+            dataSpec.length != C.LENGTH_UNSET.toLong() ->
+                if (s.size >= 0) minOf(dataSpec.length, (s.size - dataSpec.position).coerceAtLeast(0)) else dataSpec.length
             s.size >= 0 -> s.size - dataSpec.position
             else -> C.LENGTH_UNSET.toLong()
         }
@@ -77,7 +78,8 @@ class TelegramMediaDataSource(private val streamer: TelegramFileStreamer) : Base
         split = ref; layout = l
         val (index, inPiece) = l.locate(dataSpec.position)
         openPiece(index, inPiece)
-        bytesRemaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) dataSpec.length else l.total - dataSpec.position
+        val available = (l.total - dataSpec.position).coerceAtLeast(0)
+        bytesRemaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) minOf(dataSpec.length, available) else available
         opened = true
         transferStarted(dataSpec)
         return bytesRemaining
@@ -93,7 +95,7 @@ class TelegramMediaDataSource(private val streamer: TelegramFileStreamer) : Base
         stream = early ?: blocking { streamer.open(id, inPiece, StreamHints(size, null)) }
         piece = index
         pieceRemaining = size - inPiece
-        SplitReads.reading(ref.fileId, id)
+        SplitReads.reading(ref.fileId, id, this)
     }
 
     private fun readSplit(buffer: ByteArray, offset: Int, length: Int): Int {
@@ -111,10 +113,23 @@ class TelegramMediaDataSource(private val streamer: TelegramFileStreamer) : Base
         pieceRemaining -= n
         if (bytesRemaining != C.LENGTH_UNSET.toLong()) bytesRemaining -= n
         bytesTransferred(n)
-        // Close to the end of this piece: start downloading the next one.
-        if (pieceRemaining <= NEXT_PIECE_AHEAD_BYTES && next == null && piece < ref.parts.lastIndex) {
+        // Close to the end of this piece: start downloading the next one if this read continues past this piece.
+        val needNextPiece = bytesRemaining == C.LENGTH_UNSET.toLong() || (bytesRemaining > 0L && bytesRemaining > pieceRemaining)
+        if (needNextPiece && pieceRemaining <= NEXT_PIECE_AHEAD_BYTES && next == null && piece < ref.parts.lastIndex) {
             val (id, size) = ref.parts[piece + 1]
-            next = blocking { streamer.open(id, 0, StreamHints(size, null)).also { it.prefetch() } }
+            var openedNext: TelegramFileStream? = null
+            val prefetched = runCatching {
+                blocking {
+                    openedNext = streamer.open(id, 0, StreamHints(size, null))
+                    openedNext!!.prefetch()
+                    openedNext
+                }
+            }
+            if (prefetched.isSuccess) {
+                next = prefetched.getOrNull()
+            } else {
+                runCatching { openedNext?.close() }
+            }
         }
         return n
     }
@@ -145,6 +160,7 @@ class TelegramMediaDataSource(private val streamer: TelegramFileStreamer) : Base
         stream = null
         next?.close()
         next = null
+        split?.let { SplitReads.close(it.fileId, this) }
         split = null
         layout = null
         if (opened) {

@@ -41,7 +41,18 @@ class BandwidthEstimator(
     @Synchronized fun addLatency(ms: Long) { if (ms >= 0) latency.add(1.0, ms.toDouble()) }
 
     /** Conservative bytes/s, or null before [minTotalBytes] have been measured. */
-    @Synchronized fun estimate(): Long? = if (totalBytes < minTotalBytes) null else minOf(fast.value(), slow.value()).toLong()
+    @Synchronized fun estimate(): Long? {
+        if (totalBytes < minTotalBytes) return null
+        val f = fast.valueOrNull()
+        val s = slow.valueOrNull()
+        val v = when {
+            f != null && s != null -> minOf(f, s)
+            f != null -> f
+            s != null -> s
+            else -> return null
+        }
+        return v.toLong()
+    }
 
     @Synchronized fun latencyMs(): Long? = latency.valueOrNull()?.toLong()
 

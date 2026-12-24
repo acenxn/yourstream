@@ -62,4 +62,28 @@ class CinemetaProviderTest {
         assertIs<AppError.NotFound>((provider { HttpStatusCode.OK to """{"meta":null}""" }.movie("tt9", null) as AppResult.Err).error)
         assertIs<AppError.NotFound>((provider { HttpStatusCode.NotFound to "" }.movie("tt9", null) as AppResult.Err).error)
     }
+
+    @Test
+    fun parsesHourMinuteAndRangeRuntimesAndYearFallbacks() = runTest {
+        assertEquals(105, CinemetaProvider.parseRuntimeMinutes("1 h 45 min"))
+        assertEquals(150, CinemetaProvider.parseRuntimeMinutes("2h 30m"))
+        assertEquals(45, CinemetaProvider.parseRuntimeMinutes("45-60 min"))
+        assertEquals(120, CinemetaProvider.parseRuntimeMinutes("120 min"))
+
+        val p = provider {
+            HttpStatusCode.OK to """{"meta":{"id":"tt1375666","type":"movie","name":"Inception","year":"N/A","releaseInfo":"","released":"2010-07-16T00:00:00.000Z","runtime":"2 h 28 min"}}"""
+        }
+        val m = (p.movie("tt1375666", null) as AppResult.Ok).value
+        assertEquals(2010, m.year)
+        assertEquals(148, m.runtimeMinutes)
+    }
+
+    @Test
+    fun multiSeasonSeriesStartingEarlierIsNotFilteredOutByEpisodeYear() = runTest {
+        val p = provider {
+            HttpStatusCode.OK to """{"metas":[{"id":"tt0903747","type":"series","name":"Breaking Bad","releaseInfo":"2008–2013"}]}"""
+        }
+        val results = (p.search(MetadataQuery("Breaking Bad", 2012, MetadataType.SERIES)) as AppResult.Ok).value
+        assertEquals(listOf("tt0903747"), results.map { it.ref.id })
+    }
 }

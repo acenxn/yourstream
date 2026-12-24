@@ -91,6 +91,58 @@ class ImageRoutingTest {
     }
 
     @Test
+    fun privateLanAndCredentialedUrlsAreNeverSentToThirdPartyProxies() {
+        assertTrue(ImageRouting.proxies("http://192.168.1.5:8096/poster.jpg".toHttpUrl()).isEmpty())
+        assertTrue(ImageRouting.proxies("http://10.0.0.2/poster.jpg".toHttpUrl()).isEmpty())
+        assertTrue(ImageRouting.proxies("http://172.16.0.1/poster.jpg".toHttpUrl()).isEmpty())
+        assertTrue(ImageRouting.proxies("http://172.31.255.1/poster.jpg".toHttpUrl()).isEmpty())
+        assertTrue(ImageRouting.proxies("http://127.0.0.1:8080/poster.jpg".toHttpUrl()).isEmpty())
+        assertTrue(ImageRouting.proxies("http://localhost:8080/poster.jpg".toHttpUrl()).isEmpty())
+        assertTrue(ImageRouting.proxies("http://nas.local/poster.jpg".toHttpUrl()).isEmpty())
+        assertTrue(ImageRouting.proxies("http://media.lan/poster.jpg".toHttpUrl()).isEmpty())
+        assertTrue(ImageRouting.proxies("http://[::1]:8080/poster.jpg".toHttpUrl()).isEmpty())
+        assertTrue(ImageRouting.proxies("https://cdn.example.com/p.jpg?token=abc".toHttpUrl()).isEmpty())
+        assertTrue(ImageRouting.proxies("https://cdn.example.com/p.jpg?api_key=abc".toHttpUrl()).isEmpty())
+        assertTrue(ImageRouting.proxies("https://cdn.example.com/p.jpg?auth=1".toHttpUrl()).isEmpty())
+        assertTrue(ImageRouting.proxies("https://cdn.example.com/p.jpg?secret=xyz".toHttpUrl()).isEmpty())
+        assertTrue(ImageRouting.proxies("https://cdn.example.com/p.jpg?sig=deadbeef".toHttpUrl()).isEmpty())
+        assertTrue(ImageRouting.proxies("https://cdn.example.com/p.jpg?pass=123".toHttpUrl()).isEmpty())
+        assertTrue(ImageRouting.proxies("http://172.32.0.1/poster.jpg".toHttpUrl()).isNotEmpty())
+    }
+
+    @Test
+    fun offlineFailuresDoNotPoisonBlockedHostCache() {
+        val c = client()
+        // Both direct and proxy fail (simulating device offline).
+        origin.enqueue(MockResponse.Builder().code(503).build())
+        proxy.enqueue(MockResponse.Builder().code(503).build())
+        val failed = runCatching { get(c, "/t/p/w342/a.jpg").close() }.isFailure
+        assertTrue(failed)
+        assertEquals(1, origin.requestCount)
+        assertEquals(1, proxy.requestCount)
+
+        // When back online, origin is tried directly again (not skipped for 30 minutes).
+        origin.enqueue(image())
+        get(c, "/t/p/w342/b.jpg").use { assertEquals(200, it.code); assertEquals("JPEG", it.body.string()) }
+        assertEquals(2, origin.requestCount)
+        assertEquals(1, proxy.requestCount)
+    }
+
+    @Test
+    fun privateAndLanHttpUrlsAreNotUpgradedToHttps() {
+        assertEquals("http://10.0.0.5:8096/p.jpg", posterUrl("http://10.0.0.5:8096/p.jpg"))
+        assertEquals("http://192.168.0.10/p.jpg", posterUrl("http://192.168.0.10/p.jpg"))
+        assertEquals("http://172.16.1.2/p.jpg", posterUrl("http://172.16.1.2/p.jpg"))
+        assertEquals("http://172.31.1.2/p.jpg", posterUrl("http://172.31.1.2/p.jpg"))
+        assertEquals("https://172.32.1.2/p.jpg", posterUrl("http://172.32.1.2/p.jpg"))
+        assertEquals("http://127.0.0.1:8080/p.jpg", posterUrl("http://127.0.0.1:8080/p.jpg"))
+        assertEquals("http://localhost:8080/p.jpg", posterUrl("http://localhost:8080/p.jpg"))
+        assertEquals("http://plex.local/p.jpg", posterUrl("http://plex.local/p.jpg"))
+        assertEquals("http://nas.lan/p.jpg", posterUrl("http://nas.lan/p.jpg"))
+        assertEquals("http://[::1]:8080/p.jpg", posterUrl("http://[::1]:8080/p.jpg"))
+    }
+
+    @Test
     fun artworkSourcesInOrder() {
         val art = "https://image.tmdb.org/a.jpg\ntgthumb://thumb/1/2"
         assertEquals(listOf("https://image.tmdb.org/a.jpg", "tgthumb://poster/1/2"), artworkSources(art, portraitSlot = true), "poster slots ask for poster-shaped thumbnails")

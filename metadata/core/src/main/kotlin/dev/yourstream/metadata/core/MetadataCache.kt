@@ -14,6 +14,7 @@ data class CacheEntry(val payload: String?, val fetchedAt: Long, val expiresAt: 
 interface MetadataCache {
     suspend fun get(provider: ProviderId, key: String): CacheEntry?
     suspend fun put(provider: ProviderId, key: String, entry: CacheEntry)
+    suspend fun remove(provider: ProviderId, key: String) {}
     suspend fun purgeExpired(now: Long, keepStaleForMillis: Long)
 }
 
@@ -21,6 +22,7 @@ class InMemoryMetadataCache : MetadataCache {
     private val map = ConcurrentHashMap<String, CacheEntry>()
     override suspend fun get(provider: ProviderId, key: String) = map["$provider|$key"]
     override suspend fun put(provider: ProviderId, key: String, entry: CacheEntry) { map["$provider|$key"] = entry }
+    override suspend fun remove(provider: ProviderId, key: String) { map.remove("$provider|$key") }
     override suspend fun purgeExpired(now: Long, keepStaleForMillis: Long) {
         map.entries.removeIf { it.value.expiresAt + keepStaleForMillis < now }
     }

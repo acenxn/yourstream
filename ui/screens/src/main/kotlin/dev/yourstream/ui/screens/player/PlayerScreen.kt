@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.offset
@@ -17,6 +18,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -159,10 +161,18 @@ fun PlayerRoute(onBack: () -> Unit, onPlay: (OpenTarget.Play) -> Unit, vm: Playe
 @Composable
 internal fun Orientation(landscape: Boolean) {
     val activity = LocalActivity.current ?: return
+    DisposableEffect(activity) {
+        PlayerWindowOwner.enterOrientation()
+        onDispose {
+            if (PlayerWindowOwner.leaveOrientation() == 0) {
+                activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+    }
     DisposableEffect(activity, landscape) {
         activity.requestedOrientation = if (landscape) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-        onDispose { activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+        onDispose { }
     }
 }
 
@@ -171,10 +181,15 @@ internal fun Orientation(landscape: Boolean) {
 internal fun ImmersiveMode() {
     val activity = LocalActivity.current ?: return
     DisposableEffect(activity) {
+        PlayerWindowOwner.enterImmersive()
         val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(WindowInsetsCompat.Type.systemBars())
-        onDispose { controller.show(WindowInsetsCompat.Type.systemBars()) }
+        onDispose {
+            if (PlayerWindowOwner.leaveImmersive() == 0) {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
     }
 }
 
@@ -185,6 +200,7 @@ internal fun PlayerSurface(player: Player, playing: Boolean, fit: VideoFit = Vid
     AndroidView(
         factory = { ctx -> PlayerView(ctx).apply { useController = false; this.player = player } },
         update = {
+            if (it.player !== player) it.player = player
             it.keepScreenOn = playing
             it.resizeMode = fit.resizeMode
             // Subtitle look (player → Subtitles → Style, or Settings): size, colour, bold, outline or
@@ -204,6 +220,7 @@ internal fun PlayerSurface(player: Player, playing: Boolean, fit: VideoFit = Vid
                 )
             }
         },
+        onRelease = { it.player = null },
         modifier = Modifier.fillMaxSize(),
     )
 }
@@ -287,6 +304,12 @@ fun PlayerScreen(
     }
     LaunchedEffect(flash) { if (flash != null) { delay(700); flash = null } }
     LaunchedEffect(state.ended) { if (state.ended) poke() }
+    LaunchedEffect(state.resumedFromMs) {
+        if (state.resumedFromMs != null) {
+            delay(10_000)
+            onAction(PlayerAction.DismissResume)
+        }
+    }
 
     BackHandler {
         when {
@@ -301,6 +324,15 @@ fun PlayerScreen(
     Box(
         Modifier.fillMaxSize().background(Color.Black).testTag("player")
             .onPreviewKeyEvent { e ->
+                if (locked) {
+                    return@onPreviewKeyEvent when (e.key) {
+                        Key.MediaPlayPause, Key.Spacebar, Key.MediaPlay, Key.MediaPause,
+                        Key.MediaFastForward, Key.MediaRewind, Key.MediaNext, Key.MediaPrevious,
+                        Key.DirectionLeft, Key.DirectionRight, Key.DirectionUp, Key.DirectionDown,
+                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.Menu, Key.Info -> true
+                        else -> false
+                    }
+                }
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 if (controls) interactions++
                 when (e.key) {
@@ -315,6 +347,7 @@ fun PlayerScreen(
                 }
             }
             .onKeyEvent { e ->
+                if (locked) return@onKeyEvent true
                 // Only reached with nothing else focused, i.e. while the controls are hidden.
                 if (controls || e.type != KeyEventType.KeyDown) return@onKeyEvent false
                 when (e.key) {
@@ -506,13 +539,16 @@ private fun Controls(
     // the same margin on both sides so they stay centred on the screen. The shading behind them
     // still reaches the edges (reported: a bright strip beside the cutout).
     val insets = androidx.compose.foundation.layout.WindowInsets.displayCutout
-        .union(androidx.compose.foundation.layout.WindowInsets.navigationBars).asPaddingValues()
+        .union(androidx.compose.foundation.layout.WindowInsets.navigationBars)
+        .union(androidx.compose.foundation.layout.WindowInsets.statusBars).asPaddingValues()
     val direction = androidx.compose.ui.platform.LocalLayoutDirection.current
     val side = maxOf(insets.calculateLeftPadding(direction), insets.calculateRightPadding(direction))
+    val topInset = if (tv) 0.dp else insets.calculateTopPadding()
+    val bottomInset = if (tv) 0.dp else insets.calculateBottomPadding()
     val edge = gutter + side
     Box(Modifier.fillMaxSize().testTag("player-controls")) {
         // Top: back, title, quality, lock, rotate; the resume note under the title.
-        Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().background(TopScrim).padding(top = if (tv) 27.dp else 8.dp, bottom = 16.dp)) {
+        Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().background(TopScrim).padding(top = (if (tv) 27.dp else 8.dp) + topInset, bottom = 16.dp)) {
             Row(
                 Modifier.fillMaxWidth().padding(start = if (tv) edge else edge - iconInset, end = if (tv) edge else edge - iconInset).heightIn(min = 56.dp).testTag("player-top"),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -528,12 +564,15 @@ private fun Controls(
                     state.subtitle?.let { Text(it, color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
                 state.quality?.badge?.let { b ->
-                    // A pill like the others, as tall as the icons beside it.
-                    Surface(
-                        shape = CircleShape, color = Color.White.copy(alpha = 0.15f), contentColor = Color.White,
-                        modifier = Modifier.padding(horizontal = 4.dp).heightIn(min = 36.dp).focusHighlight(CircleShape).clickable { openPanel(PlayerPanel.INFO) }.testTag("quality-badge"),
+                    // A pill like the others, with a 48 dp touch target.
+                    Box(
+                        Modifier.padding(horizontal = 4.dp).heightIn(min = 48.dp)
+                            .focusHighlight(CircleShape)
+                            .clickable(role = Role.Button) { openPanel(PlayerPanel.INFO) }
+                            .testTag("quality-badge"),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.15f), contentColor = Color.White) {
                             Text(b, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
                         }
                     }
@@ -546,7 +585,7 @@ private fun Controls(
                 }
             }
             state.resumedFromMs?.let { r ->
-                ResumeChip(r, { onAction(PlayerAction.StartOver) }, { onAction(PlayerAction.DismissResume) }, Modifier.padding(start = edge, top = 8.dp))
+                ResumeChip(r, { onAction(PlayerAction.StartOver) }, { onAction(PlayerAction.DismissResume) }, Modifier.padding(start = edge, top = 8.dp), autoDismiss = false)
             }
         }
 
@@ -564,7 +603,7 @@ private fun Controls(
 
         // Bottom: the times over the ends of the timeline, then the actions, centred.
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(BottomScrim).padding(top = 40.dp, bottom = if (tv) 27.dp else 10.dp),
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(BottomScrim).padding(top = 40.dp, bottom = (if (tv) 27.dp else 10.dp) + bottomInset),
         ) {
             val duration = state.durationMs ?: 0
             val seekLabel = stringResource(R.string.player_seek_bar)
@@ -684,8 +723,8 @@ private fun BarIcon(icon: ImageVector, label: String, tag: String, onClick: () -
 }
 
 @Composable
-internal fun ResumeChip(fromMs: Long, onStartOver: () -> Unit, onDismiss: () -> Unit, modifier: Modifier) {
-    LaunchedEffect(fromMs) { delay(10_000); onDismiss() }
+internal fun ResumeChip(fromMs: Long, onStartOver: () -> Unit, onDismiss: () -> Unit, modifier: Modifier, autoDismiss: Boolean = true) {
+    if (autoDismiss) LaunchedEffect(fromMs) { delay(10_000); onDismiss() }
     Surface(shape = MaterialTheme.shapes.medium, color = Color.Black.copy(alpha = 0.7f), contentColor = Color.White, modifier = modifier.testTag("resume-chip")) {
         Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.player_resumed, timeLabel(fromMs)), style = MaterialTheme.typography.bodyMedium)
@@ -834,7 +873,7 @@ private fun Info(q: QualityInfo?) {
     )
     val focus = remember { FocusRequester() }
     // Focusable so the remote can scroll it and BACK closes it.
-    Column(Modifier.padding(horizontal = 24.dp).focusRequester(focus).focusable().testTag("info")) {
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).focusRequester(focus).focusable().testTag("info")) {
         rows.forEachIndexed { i, (label, value) ->
             if (i > 0) HorizontalDivider()
             Column(Modifier.padding(vertical = 10.dp).semantics(mergeDescendants = true) {}) {
@@ -859,9 +898,13 @@ private fun EpisodeList(panel: EpisodesPanel, items: LazyPagingItems<EpisodeItem
     val focus = remember { FocusRequester() }
     // Open at the playing episode.
     val current = (0 until items.itemCount).firstOrNull { items.peek(it)?.episodeId == panel.currentEpisodeId }
-    LaunchedEffect(current != null) {
+    LaunchedEffect(current) {
         // One episode above the playing one stays in view, for context.
-        current?.let { list.scrollToItem((it - 1).coerceAtLeast(0)); runCatching { focus.requestFocus() } }
+        current?.let { idx ->
+            list.scrollToItem((idx - 1).coerceAtLeast(0))
+            androidx.compose.runtime.withFrameNanos { }
+            runCatching { focus.requestFocus() }
+        }
     }
     if (items.loadState.refresh is LoadState.Loading && items.itemCount == 0) {
         Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }

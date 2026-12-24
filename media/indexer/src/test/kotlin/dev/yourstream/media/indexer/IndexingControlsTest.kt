@@ -177,4 +177,27 @@ class IndexingControlsTest {
         dao.resetUnpausedStates(listOf(IndexState.PAUSED.name), IndexState.QUEUED.name)
         assertEquals(IndexState.PAUSED, status().state)
     }
+
+    @Test
+    fun scheduleDoesNotOverwriteActiveScanningState() = runTest {
+        env.enable(chat)
+        env.db.indexedChatDao().setState(chat, IndexState.SCANNING.name, null, 0)
+        indexer.schedule(chat)
+        assertEquals(IndexState.SCANNING, status().state)
+    }
+
+    @Test
+    fun disableChatWithPurgeNotifiesIndexListeners() = runTest {
+        env.enable(chat)
+        var notified = 0
+        val noTelegram = java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(TelegramChatRepository::class.java)) { _, m, _ ->
+            error("Telegram not used here: ${m.name}")
+        } as TelegramChatRepository
+        val notifiedIndexer = DefaultMediaIndexer(
+            env.db, noTelegram, scheduler, env.tracker, env.clock, NoOpLogger,
+            setOf(dev.yourstream.media.api.MediaIndexListener { notified++ }),
+        )
+        notifiedIndexer.disableChat(chat, purge = true)
+        assertEquals(1, notified)
+    }
 }

@@ -37,11 +37,15 @@ class StremioCatalogProvider(
     val definition: StremioAddonDefinition,
     clock: Clock = Clock.System,
     requestsPerSecond: Int = 4,
-) : CatalogProvider, StreamProvider {
+) : CatalogProvider, StreamProvider, java.io.Closeable {
 
     override val id = definition.id
     override val displayName = definition.displayName
     override val attribution = definition.attribution
+
+    override fun close() {
+        client.close()
+    }
 
     private val limiter = RateLimiter(requestsPerSecond, 1_000, clock)
 
@@ -207,12 +211,22 @@ class StremioCatalogProvider(
 
     private fun toStream(s: JsonObject): AddonStream? {
         val hints = s.obj("behaviorHints")
-        val headers = hints?.obj("proxyHeaders")?.obj("request")?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.content?.let { k to it } }?.toMap().orEmpty()
+        val headers = hints?.obj("proxyHeaders")?.obj("request")?.mapNotNull { (k, v) ->
+            val value = (v as? JsonPrimitive)?.content ?: return@mapNotNull null
+            if (k.isBlank() || k.lowercase() in BLOCKED_HEADERS) return@mapNotNull null
+            if (k.any { it == '\r' || it == '\n' || it == ':' } || value.any { it == '\r' || it == '\n' }) return@mapNotNull null
+            k to value
+        }?.toMap().orEmpty()
         val rawUrl = s.str("url")
         // Some add-ons give torrents as magnet links instead of infoHash + sources.
-        val magnet = rawUrl?.takeIf { it.startsWith("magnet:", ignoreCase = true) }?.let(Magnets::parse)
-        val url = rawUrl?.takeIf { magnet == null }
-        val external = s.str("externalUrl") ?: s.str("ytId")?.let { "https://www.youtube.com/watch?v=$it" }
+        val isMagnet = rawUrl?.startsWith("magnet:", ignoreCase = true) == true
+        val magnet = if (isMagnet) Magnets.parse(rawUrl!!) else null
+        val url = rawUrl?.takeIf { !isMagnet }
+        val rawExternal = s.str("externalUrl") ?: s.str("ytId")?.let { "https://www.youtube.com/watch?v=$it" }
+        val external = rawExternal?.takeIf {
+            (it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true)) &&
+                it.none { ch -> ch == '\r' || ch == '\n' }
+        }
         val hash = s.str("infoHash")?.lowercase() ?: magnet?.infoHash
         if (url == null && external == null && hash == null) return null
         return AddonStream(
@@ -263,7 +277,7 @@ class StremioCatalogProvider(
             description = m.str("description") ?: ids.description,
             genres = (m.strings("genres") + m.strings("genre")).distinct(),
             rating = m.str("imdbRating")?.toDoubleOrNull(),
-            runtimeMinutes = m.str("runtime")?.let { Regex("\\d+").find(it)?.value?.toIntOrNull() },
+            runtimeMinutes = parseRuntimeMinutes(m.str("runtime")),
             cast = m.strings("cast"),
             directors = m.strings("director"),
             languages = catalog.languages,
@@ -285,7 +299,7 @@ class StremioCatalogProvider(
             genres = (m.strings("genres") + m.strings("genre")).distinct(),
             cast = m.strings("cast"),
             directors = m.strings("director"),
-            runtimeMinutes = m.str("runtime")?.let { Regex("\\d+").find(it)?.value?.toIntOrNull() },
+            runtimeMinutes = parseRuntimeMinutes(m.str("runtime")),
             rating = m.str("imdbRating")?.toDoubleOrNull(),
             releaseDate = m.str("released")?.take(10),
             originalLanguage = m.str("language"),
@@ -316,7 +330,21 @@ class StremioCatalogProvider(
 
     companion object {
         private val IMDB = Regex("tt\\d{5,}")
+        private val BLOCKED_HEADERS = setOf("host", "cookie", "authorization", "proxy-authorization", "transfer-encoding", "content-length")
+        private val HOURS_MINUTES_REGEX = Regex("(\\d+)\\s*(?:h|hr|hrs|hour|hours)\\b(?:\\s*(\\d+)\\s*(?:m|min|mins|minute|minutes)?\\b)?")
+        private val FIRST_NUMBER_REGEX = Regex("(\\d+)")
         const val NUVIO_PLUGINS = "This is a Nuvio plugin repository, which YourStream doesn't use. " +
             "Paste a Stremio or Nuvio add-on link instead (it ends in manifest.json)."
+
+        /** Parses runtimes like `"1 h 45 min"` → 105, `"2h 30m"` → 150, `"120 min"` → 120. */
+        internal fun parseRuntimeMinutes(runtime: String?): Int? {
+            val raw = runtime?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
+            HOURS_MINUTES_REGEX.find(raw)?.let { m ->
+                val hours = m.groupValues[1].toIntOrNull() ?: return null
+                val mins = m.groupValues[2].toIntOrNull() ?: 0
+                return (hours * 60 + mins).takeIf { it > 0 }
+            }
+            return FIRST_NUMBER_REGEX.find(raw)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 }
+        }
     }
 }

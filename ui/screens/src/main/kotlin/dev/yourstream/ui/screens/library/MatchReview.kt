@@ -124,6 +124,7 @@ abstract class MatchViewModelBase(
     private val confirm: ConfirmMetadataMatch,
     private val reject: RejectMetadataMatch,
     private val search: SearchMetadataCandidates,
+    private val artworkLookup: dev.yourstream.ui.screens.ArtworkLookup? = null,
 ) : ViewModel() {
     protected val busy = MutableStateFlow<Set<Long>>(emptySet())
     protected val error = MutableStateFlow<UiError?>(null)
@@ -134,22 +135,41 @@ abstract class MatchViewModelBase(
 
     fun onAction(action: MatchAction) {
         val id = when (action) { is MatchAction.Confirm -> action.itemId; is MatchAction.Reject -> action.itemId; is MatchAction.Search -> action.itemId }
-        busy.update { it + id }
+        var started = false
+        busy.update {
+            if (id in it) it
+            else {
+                started = true
+                it + id
+            }
+        }
+        if (!started) return
         error.value = null
         viewModelScope.launch {
             try {
                 when (action) {
                     is MatchAction.Confirm -> when (val r = confirm(action.itemId, action.ref)) {
                         is AppResult.Err -> error.value = r.error.toUiError()
-                        is AppResult.Ok -> { searched.update { it - id }; done.value = true }
+                        is AppResult.Ok -> {
+                            artworkLookup?.invalidate(action.itemId)
+                            searched.update { it - id }
+                            done.value = true
+                        }
                     }
-                    is MatchAction.Reject -> { reject(action.itemId); searched.update { it - id }; done.value = true }
+                    is MatchAction.Reject -> {
+                        reject(action.itemId)
+                        artworkLookup?.invalidate(action.itemId)
+                        searched.update { it - id }
+                        done.value = true
+                    }
                     is MatchAction.Search -> {
                         val outcome = search(action.itemId, action.title.trim().ifEmpty { null }, action.year)
                         outcome?.error?.let { error.value = it.toUiError() }
                         searched.update { it + (id to outcome?.candidates.orEmpty().map { c -> c.toCandidate() }) }
                     }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (t: Throwable) {
                 error.value = t.toUiError()
             } finally {
@@ -167,14 +187,18 @@ class FixMatchViewModel @Inject constructor(
     confirm: ConfirmMetadataMatch,
     reject: RejectMetadataMatch,
     private val searchCandidates: SearchMetadataCandidates,
-) : MatchViewModelBase(confirm, reject, searchCandidates) {
+    artworkLookup: dev.yourstream.ui.screens.ArtworkLookup,
+) : MatchViewModelBase(confirm, reject, searchCandidates, artworkLookup) {
     private val itemId = saved.toRoute<FixMatchRoute>().itemId
 
     private val entry: Flow<UiState<List<MatchEntry>>> = flow {
         emit(UiState.Loading)
         val item = media.getItem(itemId)?.summary
         if (item == null) { emit(UiState.Empty(EmptyKind.NO_RESULTS)); return@flow }
-        val outcome = runCatching { searchCandidates(itemId) }.getOrNull()
+        val outcome = runCatching { searchCandidates(itemId) }.getOrElse { e ->
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            null
+        }
         outcome?.error?.let { error.value = it.toUiError() }
         emit(UiState.Content(listOf(MatchEntry(itemId, item.title, item.year, outcome?.candidates.orEmpty().map { it.toCandidate() }))))
     }.catch { emit(UiState.Error(it.toUiError())) }
@@ -229,7 +253,10 @@ private fun EntryCard(e: MatchEntry, busy: Boolean, onAction: (MatchAction) -> U
             } else {
                 Text(stringResource(R.string.review_pick), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(e.candidates, key = { it.ref.provider.value + ":" + it.ref.id }) { c -> CandidateCard(c, enabled = !busy) { onAction(MatchAction.Confirm(e.itemId, c.ref)) } }
+                    items(e.candidates.size, key = { i -> "$i:${e.candidates[i].ref.provider.value}:${e.candidates[i].ref.id}" }) { i ->
+                        val c = e.candidates[i]
+                        CandidateCard(c, enabled = !busy) { onAction(MatchAction.Confirm(e.itemId, c.ref)) }
+                    }
                 }
             }
             if (searching) {

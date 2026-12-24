@@ -151,4 +151,32 @@ class ProviderManagerTest {
         primary.errors += AppError.Network(); secondary.errors += AppError.Network()
         assertIs<AppError.Network>((manager.search(q) as AppResult.Err).error)
     }
+
+    @Test
+    fun corruptCacheEntryIsEvictedAndRefetched() = runTest {
+        cache.put(ProviderId("tmdb"), "movie:Inception-2010:", CacheEntry("{not valid json", clock.now, clock.now + 60_000))
+        val ref = MetadataRef(ProviderId("tmdb"), MetadataType.MOVIE, "Inception-2010")
+        val r = manager.movie(ref).ok()
+        assertEquals("Inception", r.value.title)
+        assertEquals(1, primary.calls.count { it == "movie:Inception-2010" })
+    }
+
+    @Test
+    fun notFoundDoesNotRecordProviderHealthError() = runTest {
+        val ref = MetadataRef(ProviderId("tmdb"), MetadataType.MOVIE, "missing")
+        assertIs<AppError.NotFound>((manager.movie(ref) as AppResult.Err).error)
+        val status = manager.health.status(ProviderId("tmdb"))
+        assertEquals(ProviderState.AVAILABLE, status.state)
+        assertEquals(null, status.lastError)
+    }
+
+    @Test
+    fun healthResetRestoresDisabledProvider() = runTest {
+        primary.errors += AppError.NotConfigured("401")
+        manager.search(q)
+        assertEquals(ProviderState.DISABLED, manager.health.status(ProviderId("tmdb")).state)
+        manager.health.reset(ProviderId("tmdb"))
+        assertEquals(ProviderState.AVAILABLE, manager.health.status(ProviderId("tmdb")).state)
+        assertTrue(manager.health.canCall(ProviderId("tmdb")))
+    }
 }

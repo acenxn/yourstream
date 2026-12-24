@@ -9,6 +9,7 @@
     <!-- Background playback: the media session runs as a foreground service while a video plays. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Only for Settings → Files on this device → "Add all videos" (asked at that moment).
          Folders chosen with the system picker need no permission. -->
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />

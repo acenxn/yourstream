@@ -73,7 +73,11 @@ class ImageRouting(
     override fun intercept(chain: okhttp3.Interceptor.Chain): okhttp3.Response {
         val request = chain.request()
         if (!enabled()) return chain.proceed(request)
+        val proxyRoutes = routes(request.url)
+        if (proxyRoutes.isEmpty()) return chain.proceed(request)
         val host = request.url.host
+        var directError: java.io.IOException? = null
+        var directFailed = false
         if ((blockedUntil[host] ?: 0L) <= now()) {
             try {
                 val direct = chain.proceed(request)
@@ -83,17 +87,21 @@ class ImageRouting(
                 }
                 if (direct.code == 404 || direct.code == 410) return direct
                 direct.close()
-                blockedUntil[host] = now() + BLOCK_MS
+                directFailed = true
             } catch (e: java.io.IOException) {
                 if (chain.call().isCanceled()) throw e
-                blockedUntil[host] = now() + BLOCK_MS
+                directError = e
+                directFailed = true
             }
         }
-        var last: java.io.IOException? = null
-        for (route in routes(request.url)) {
+        var last: java.io.IOException? = directError
+        for (route in proxyRoutes) {
             try {
                 val proxied = chain.proceed(request.newBuilder().url(route).build())
-                if (proxied.isSuccessful && proxied.isImage()) return proxied
+                if (proxied.isSuccessful && proxied.isImage()) {
+                    if (directFailed) blockedUntil[host] = now() + BLOCK_MS
+                    return proxied
+                }
                 proxied.close()
             } catch (e: java.io.IOException) {
                 if (chain.call().isCanceled()) throw e
@@ -110,19 +118,49 @@ class ImageRouting(
 
     companion object {
         private const val BLOCK_MS = 30 * 60_000L
+        private val SENSITIVE_QUERY_KEYS = listOf("token", "key", "auth", "secret", "sig", "pass")
 
         /** Settings → "Image proxies" (on by default; see the class description). */
         @Volatile var useProxies: Boolean = true
 
         /** The same image through public image proxies, in order (pure; tested). */
         fun proxies(url: okhttp3.HttpUrl): List<String> {
+            if (isPrivateOrLocalHost(url.host) || hasSensitiveCredentials(url)) return emptyList()
             val bare = url.toString().substringAfter("://")
             return listOf(
                 "https://wsrv.nl/?url=" + java.net.URLEncoder.encode(url.toString(), "UTF-8"),
                 "https://i0.wp.com/" + bare.substringBefore('?') + (if (url.isHttps) "?ssl=1" else ""),
             )
         }
+
+        private fun hasSensitiveCredentials(url: okhttp3.HttpUrl): Boolean {
+            if (url.username.isNotEmpty() || url.password.isNotEmpty()) return true
+            return url.queryParameterNames.any { name ->
+                val lower = name.lowercase(java.util.Locale.ROOT)
+                SENSITIVE_QUERY_KEYS.any { sensitive -> lower == sensitive || lower.contains(sensitive) }
+            }
+        }
     }
+}
+
+internal fun isPrivateOrLocalHost(rawHost: String): Boolean {
+    val host = rawHost.trim().lowercase(java.util.Locale.ROOT).removePrefix("[").removeSuffix("]")
+    if (host.isEmpty()) return false
+    if (host == "localhost" || host == "::1" || host == "0:0:0:0:0:0:0:1" || host.endsWith(".local") || host.endsWith(".lan")) return true
+    val parts = host.split('.')
+    if (parts.size == 4 && parts.all { it.toIntOrNull() in 0..255 }) {
+        val a = parts[0].toInt()
+        val b = parts[1].toInt()
+        if (a == 10 || a == 127 || (a == 192 && b == 168) || (a == 172 && b in 16..31) || (a == 169 && b == 254)) return true
+    }
+    return false
+}
+
+private fun extractHost(httpUrl: String): String {
+    val afterScheme = httpUrl.substringAfter("://")
+    val authority = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+    val hostPort = authority.substringAfter('@')
+    return if (hostPort.startsWith("[")) hostPort.substringBefore(']') + "]" else hostPort.substringBefore(':')
 }
 
 /**
@@ -138,14 +176,17 @@ fun artworkSources(artwork: String?, portraitSlot: Boolean): List<String> =
 
 /**
  * Poster links as add-ons and metadata give them, made loadable: `http://` is upgraded to
- * `https://` (Android blocks plain HTTP), protocol-relative `//host/…` gets `https:`, blanks are null.
+ * `https://` for public hosts (Android blocks plain HTTP), while private/LAN/localhost URLs stay
+ * `http://`; protocol-relative `//host/…` gets `https:`, blanks are null.
  */
 fun posterUrl(url: String?): String? {
     val u = url?.trim()?.takeIf { it.isNotEmpty() && it != "null" && it != "N/A" } ?: return null
     return when {
         u.startsWith(TelegramThumbs.PREFIX) || u.startsWith(TelegramThumbs.POSTER_PREFIX) -> u
         u.startsWith("//") -> "https:$u"
-        u.startsWith("http://", ignoreCase = true) -> "https://" + u.substring(7)
+        u.startsWith("http://", ignoreCase = true) -> {
+            if (isPrivateOrLocalHost(extractHost(u))) u else "https://" + u.substring(7)
+        }
         u.startsWith("https://", ignoreCase = true) -> u
         else -> null
     }

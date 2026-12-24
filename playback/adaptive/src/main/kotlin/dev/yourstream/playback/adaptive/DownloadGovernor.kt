@@ -63,7 +63,7 @@ class DownloadGovernor(
     val limits: TransferLimits = TransferLimits(),
 ) : TelegramFileRepository by delegate {
 
-    private class Active(val cls: TransferClass, val priority: Int, val order: Long, var lastSize: Long)
+    private class Active(val cls: TransferClass, val priority: Int, val order: Long, var lastSize: Long, val token: Any = Any())
 
     private val active = ConcurrentHashMap<Int, Active>()
     private var order = 0L
@@ -87,6 +87,7 @@ class DownloadGovernor(
     override suspend fun download(fileId: Int, priority: Int, offset: Long, limit: Long): AppResult<TelegramFile> {
         val cls = classOf(priority)
         val victims = mutableListOf<Int>()
+        val token = Any()
         synchronized(this) {
             val existing = active[fileId]
             if (existing == null) {
@@ -117,14 +118,29 @@ class DownloadGovernor(
                     return AppResult.Err(AppError.InvalidState("download limit reached"))
                 }
             }
-            active[fileId] = Active(cls, priority, existing?.order ?: order++, existing?.lastSize ?: -1)
+            active[fileId] = Active(cls, priority, existing?.order ?: order++, existing?.lastSize ?: -1, token)
             bump { it.copy(admitted = it.admitted + 1, preempted = it.preempted + victims.size, peakConcurrent = maxOf(it.peakConcurrent, active.size)) }
         }
-        victims.forEach { delegate.cancelDownload(it) }
-        val r = delegate.download(fileId, priority, offset, limit)
+        val r = try {
+            victims.forEach { delegate.cancelDownload(it) }
+            delegate.download(fileId, priority, offset, limit)
+        } catch (t: Throwable) {
+            synchronized(this) {
+                if (active[fileId]?.token === token) {
+                    active.remove(fileId)
+                    publish()
+                }
+            }
+            throw t
+        }
         when (r) {
-            is AppResult.Ok -> synchronized(this) { active[fileId]?.let { if (it.lastSize < 0) it.lastSize = r.value.downloadedSize } }
-            is AppResult.Err -> synchronized(this) { active.remove(fileId); publish() }
+            is AppResult.Ok -> synchronized(this) { active[fileId]?.let { if (it.token === token && it.lastSize < 0) it.lastSize = r.value.downloadedSize } }
+            is AppResult.Err -> synchronized(this) {
+                if (active[fileId]?.token === token) {
+                    active.remove(fileId)
+                    publish()
+                }
+            }
         }
         return r
     }
@@ -134,16 +150,41 @@ class DownloadGovernor(
         return delegate.cancelDownload(fileId)
     }
 
-    /** Pauses prefetching for [reason] (seek, rebuffer risk, poor network …) and cancels running prefetches. */
-    suspend fun pausePrefetch(reason: String) {
+    /** Cancels [fileId] only if its current active transfer is a prefetch (never kills a playback download). */
+    suspend fun cancelPrefetch(fileId: Int) {
+        val shouldCancel = synchronized(this) {
+            val a = active[fileId]
+            if (a != null && a.cls == TransferClass.PREFETCH) {
+                active.remove(fileId)
+                publish()
+                true
+            } else false
+        }
+        if (shouldCancel) delegate.cancelDownload(fileId)
+    }
+
+    /** Synchronously marks prefetch paused for [reason]; pair with [cancelActivePrefetches] for async cancellation. */
+    fun markPrefetchPaused(reason: String) = synchronized(this) {
+        prefetchPausedBy = prefetchPausedBy + reason
+        publish()
+    }
+
+    /** Cancels running prefetch downloads if prefetch is still paused. */
+    suspend fun cancelActivePrefetches() {
         val cancel: List<Int>
         synchronized(this) {
-            prefetchPausedBy = prefetchPausedBy + reason
+            if (prefetchPausedBy.isEmpty()) return
             cancel = active.filterValues { it.cls == TransferClass.PREFETCH }.keys.toList()
             cancel.forEach { active.remove(it) }
             publish()
         }
         cancel.forEach { delegate.cancelDownload(it) }
+    }
+
+    /** Pauses prefetching for [reason] (seek, rebuffer risk, poor network …) and cancels running prefetches. */
+    suspend fun pausePrefetch(reason: String) {
+        markPrefetchPaused(reason)
+        cancelActivePrefetches()
     }
 
     fun resumePrefetch(reason: String) = synchronized(this) { prefetchPausedBy = prefetchPausedBy - reason; publish() }

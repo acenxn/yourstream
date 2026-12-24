@@ -46,9 +46,10 @@ interface WatchDao {
                e.title AS episode_title, ws.position_ms, ws.duration_ms, ws.completed, ws.last_watched_at, ws.last_media_id
         FROM watch_state ws JOIN library_item i ON i.id = ws.item_id LEFT JOIN episode e ON e.id = ws.episode_key
         WHERE ws.completed = 0 AND ws.position_ms > 0 AND i.hidden = 0
-          AND ws.last_watched_at = (SELECT MAX(w2.last_watched_at) FROM watch_state w2
-                                    WHERE w2.item_id = ws.item_id AND w2.completed = 0 AND w2.position_ms > 0)
-        ORDER BY ws.last_watched_at DESC LIMIT :limit""",
+          AND ws.episode_key = (SELECT w2.episode_key FROM watch_state w2
+                                WHERE w2.item_id = ws.item_id AND w2.completed = 0 AND w2.position_ms > 0
+                                ORDER BY w2.last_watched_at DESC, w2.episode_key DESC LIMIT 1)
+        ORDER BY ws.last_watched_at DESC, ws.item_id DESC LIMIT :limit""",
     )
     fun continueWatching(limit: Int): Flow<List<WatchEntryRow>>
 

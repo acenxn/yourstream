@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PlayArrow
@@ -261,20 +262,28 @@ class CatalogTitleViewModel @Inject constructor(
                     imdb, tmdbId, locale.toLanguageTag(), locale.country.ifBlank { null }) as? AppResult.Ok)?.value
             }.getOrNull()
         }
-        val details = if (imdb == null) tmdb.await() else null
+        val waitedForTmdb = imdb == null
+        val details = if (waitedForTmdb) kotlinx.coroutines.withTimeoutOrNull(DETAILS_WAIT_MS) { tmdb.await() } else null
         imdb = imdb ?: details?.imdbId
         val known = if (imdb != null && item.ref.imdbId == null) item.copy(ref = item.ref.copy(imdbId = imdb)) else item
         val meta = runCatching { addons.metadata(known) }.getOrNull()
         imdb = imdb ?: meta?.ref?.imdbId
         val presence = runCatching { addons.manager().withLibraryPresence(listOf(if (imdb != null) known.copy(ref = known.ref.copy(imdbId = imdb)) else known)).firstOrNull()?.second }.getOrNull()
         val inLibrary = presence?.let { p -> runCatching { media.getItem(p.itemId)?.summary?.inLibrary }.getOrNull() }
-        _state.update { it.copy(details = details, inLibrary = inLibrary, detailsLoading = details == null && it.detailsLoading) }
+        _state.update { it.copy(details = details, inLibrary = inLibrary, detailsLoading = details == null && !waitedForTmdb && it.detailsLoading) }
         // Never wait for TMDB to ask for streams. The page waits for it at most DETAILS_WAIT_MS,
         // then shows the add-on's details; a late answer still fills the page.
         if (details == null) launch {
-            val d = kotlinx.coroutines.withTimeoutOrNull(DETAILS_WAIT_MS) { tmdb.await() }
-            _state.update { it.copy(details = d ?: it.details, detailsLoading = false) }
-            if (d == null) tmdb.await()?.let { late -> _state.update { it.copy(details = late) } }
+            if (waitedForTmdb) {
+                tmdb.await()?.let { late ->
+                    imdb = imdb ?: late.imdbId
+                    _state.update { it.copy(details = late, detailsLoading = false) }
+                }
+            } else {
+                val d = kotlinx.coroutines.withTimeoutOrNull(DETAILS_WAIT_MS) { tmdb.await() }
+                _state.update { it.copy(details = d ?: it.details, detailsLoading = false) }
+                if (d == null) tmdb.await()?.let { late -> _state.update { it.copy(details = late) } }
+            }
         }
         val seasons = meta?.videos.orEmpty().mapNotNull { it.season }.distinct().sortedWith(compareBy { if (it == 0) Int.MAX_VALUE else it })
         _state.update {
@@ -369,7 +378,7 @@ class CatalogTitleViewModel @Inject constructor(
         val st = _state.value
         val subtitle = st.episode?.let { e -> listOfNotNull(e.season?.let { "S%02dE%02d".format(it, e.episode ?: 0) }, e.title).joinToString(" · ") }
         // Any stream of this movie or episode resumes where the last one stopped.
-        val progress = dev.yourstream.watch.engine.StreamProgressStore.keyOf(route.type, route.id, item.ref.imdbId, st.episode?.season, st.episode?.episode)
+        val progress = dev.yourstream.watch.engine.StreamProgressStore.keyOf(route.type, route.id, imdb ?: item.ref.imdbId, st.episode?.season, st.episode?.episode)
         if (s.isTorrent) {
             return OpenTarget.Stream(StreamPlayerRoute("", st.title, subtitle, infoHash = s.infoHash, fileIdx = s.fileIdx ?: -1,
                 sources = s.sources.joinToString("\n"), fileName = s.fileName, progressKey = progress))
@@ -437,19 +446,67 @@ private fun StreamsPage(
     val d = LocalDimens.current
     val layout = dev.yourstream.ui.screens.settings.LocalAppSettings.current.layout
     val title = state.details?.title?.ifBlank { null } ?: state.title
-    Box(Modifier.fillMaxSize()) {
+    var sheet by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val filteredGroups = androidx.compose.runtime.remember(state.streams, filter) {
+        filter.apply(state.streams) { dev.yourstream.core.language.LanguageCatalog.displayName(it) }
+    }
+    val filtered = androidx.compose.runtime.remember(state, filteredGroups) {
+        state.copy(streams = filteredGroups)
+    }
+    val shown = filtered.shownStreams
+    val hidden = androidx.compose.runtime.remember(state.streams, filteredGroups) {
+        state.streams.sumOf { it.streams.size } - filteredGroups.sumOf { it.streams.size }
+    }
+    Box(Modifier.fillMaxSize().testTag("streams")) {
         if (layout.detailBackground == dev.yourstream.ui.screens.settings.DetailBackground.CINEMATIC) CinematicBackground(state.details?.backdropUrl ?: state.poster ?: state.meta?.backdropUrl)
         ScreenScaffold(title, onBack = { onAction(CatalogTitleAction.CloseStreams) }, modifier = Modifier.background(androidx.compose.ui.graphics.Color.Transparent)) {
-            LazyColumn(Modifier.fillMaxSize().testTag("catalog-title"), contentPadding = PaddingValues(bottom = dev.yourstream.ui.core.LocalBottomClearance.current + 32.dp)) {
+            LazyColumn(
+                Modifier.fillMaxSize().testTag("catalog-title"),
+                contentPadding = PaddingValues(bottom = dev.yourstream.ui.core.LocalBottomClearance.current + 32.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 state.episode?.takeIf { state.series }?.let { e ->
                     item(key = "streams-episode") {
                         Text(listOfNotNull(e.season?.let { s -> "S$s E${e.episode ?: 0}" }, e.title).joinToString(" · "), style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = d.gutter, vertical = 4.dp).testTag("streams-episode"))
                     }
                 }
-                item(key = "streams") { Streams(state, torrents, filter, onFilter, onAction, onStream, Modifier.padding(horizontal = d.gutter)) }
+                when {
+                    state.noStreamAddons -> item(key = "streams-no-addons") { Note(stringResource(R.string.addon_no_stream_addons)) }
+                    state.streams.isEmpty() && state.loadingStreams -> item(key = "streams-loading") { Loading() }
+                    else -> {
+                        item(key = "streams-tabs") {
+                            Box(Modifier.padding(horizontal = d.gutter, vertical = 4.dp)) {
+                                StreamTabs(filtered, onAction, filter) { sheet = true }
+                            }
+                        }
+                        if (shown.isEmpty() && !state.loadingStreams) {
+                            item(key = "streams-empty") {
+                                if (hidden > 0) Box(Modifier.padding(horizontal = d.gutter)) { FilteredOut(hidden) { onFilter(StreamFilter(sort = filter.sort)) } }
+                                else Note(stringResource(R.string.addon_no_streams))
+                            }
+                        }
+                        shown.forEach { g ->
+                            item(key = "stream-group:${g.id}") {
+                                Box(Modifier.padding(horizontal = d.gutter)) { GroupHeader(g) }
+                            }
+                            if (g.loading) {
+                                item(key = "stream-group-loading:${g.id}") { Loading() }
+                            }
+                            itemsIndexed(g.streams, key = { i, _ -> "stream:${g.id}:$i" }) { _, s ->
+                                Box(Modifier.padding(horizontal = d.gutter)) { StreamRow(s, torrents, onStream) }
+                            }
+                        }
+                        if (state.streamAddon == null || shown.none { it.id == state.streamAddon }) {
+                            item(key = "streams-missing") {
+                                Box(Modifier.padding(horizontal = d.gutter)) { Missing(state.streams) }
+                            }
+                        }
+                    }
+                }
             }
         }
+        if (sheet) StreamFilterSheet(filter, state.streams, onApply = { onFilter(it); sheet = false }, onDismiss = { sheet = false })
     }
 }
 
@@ -458,10 +515,20 @@ private fun StreamsPage(
 internal fun CinematicBackground(url: String?) {
     if (url == null) return
     val base = MaterialTheme.colorScheme.background
+    val supportsBlur = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
     Box(Modifier.fillMaxSize().testTag("cinematic-background")) {
-        Artwork(url, "", Modifier.fillMaxSize().blur(36.dp).graphicsLayer { alpha = 0.55f }, showInitials = false)
+        Artwork(
+            url,
+            "",
+            Modifier.fillMaxSize()
+                .then(if (supportsBlur) Modifier.blur(36.dp) else Modifier)
+                .graphicsLayer { alpha = if (supportsBlur) 0.55f else 0.22f },
+            showInitials = false,
+        )
         Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(
-            0f to base.copy(alpha = 0.35f), 0.45f to base.copy(alpha = 0.8f), 1f to base,
+            0f to base.copy(alpha = if (supportsBlur) 0.35f else 0.65f),
+            0.45f to base.copy(alpha = if (supportsBlur) 0.8f else 0.9f),
+            1f to base,
         )))
     }
 }
@@ -474,7 +541,7 @@ internal fun EpisodeCardsRow(episodes: List<CatalogVideo>, selected: String?, on
         Modifier.testTag("episode-cards"), contentPadding = PaddingValues(horizontal = d.gutter, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(d.cardGap),
     ) {
-        items(episodes, key = { "epc:" + it.id }) { e ->
+        itemsIndexed(episodes, key = { i, e -> "epc:$i:${e.id}" }) { _, e ->
             val chosen = e.id == selected
             Column(
                 Modifier.width(220.dp).clip(MaterialTheme.shapes.medium).focusHighlight().clickable { onSelect(e) }.testTag("episode:${e.id}"),
@@ -509,43 +576,6 @@ internal fun EpisodeRow(e: CatalogVideo, selected: Boolean, onClick: () -> Unit)
             }
         }
     }
-}
-
-/**
- * The streams, by add-on like Nuvio: a row of chips (All, then each add-on with its count) and a
- * refresh button, then each add-on's streams under its name. Add-ons appear as they answer; the
- * ones that found nothing or did not answer are named at the end, not hidden.
- */
-@Composable
-private fun Streams(
-    state: CatalogTitleUiState, torrents: Boolean, filter: StreamFilter, onFilter: (StreamFilter) -> Unit,
-    onAction: (CatalogTitleAction) -> Unit, onStream: (AddonStream) -> Unit, modifier: Modifier,
-) {
-    var sheet by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-    Column(modifier.padding(vertical = 8.dp).testTag("streams"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        when {
-            state.noStreamAddons -> Note(stringResource(R.string.addon_no_stream_addons))
-            state.streams.isEmpty() && state.loadingStreams -> Loading()
-            else -> {
-                // Sort & filter applies before the chips, so their counts are what is on screen.
-                val filtered = state.copy(streams = filter.apply(state.streams) { dev.yourstream.core.language.LanguageCatalog.displayName(it) })
-                StreamTabs(filtered, onAction, filter) { sheet = true }
-                val shown = filtered.shownStreams
-                val hidden = state.streams.sumOf { it.streams.size } - filtered.streams.sumOf { it.streams.size }
-                if (shown.isEmpty() && !state.loadingStreams) {
-                    if (hidden > 0) FilteredOut(hidden) { onFilter(StreamFilter(sort = filter.sort)) }
-                    else Note(stringResource(R.string.addon_no_streams))
-                }
-                shown.forEach { g ->
-                    GroupHeader(g)
-                    if (g.loading) Loading()
-                    g.streams.forEach { s -> StreamRow(s, torrents, onStream) }
-                }
-                if (state.streamAddon == null || shown.none { it.id == state.streamAddon }) Missing(state.streams)
-            }
-        }
-    }
-    if (sheet) StreamFilterSheet(filter, state.streams, onApply = { onFilter(it); sheet = false }, onDismiss = { sheet = false })
 }
 
 /** Every stream left once nothing is filtered is hidden: say so, with a way back. */

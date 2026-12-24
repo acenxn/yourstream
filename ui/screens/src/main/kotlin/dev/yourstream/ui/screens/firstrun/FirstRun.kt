@@ -347,7 +347,6 @@ private fun Library() {
     StepHeader(TopLevel.LIBRARY.icon, R.string.first_run_library_title, R.string.first_run_library_body)
     Box(Modifier.height(4.dp))
     Point(TopLevel.HOME.icon, stringResource(R.string.first_run_tab_home))
-    Point(TopLevel.MOVIES.icon, stringResource(R.string.first_run_tab_movies))
     Point(TopLevel.SEARCH.icon, stringResource(R.string.first_run_tab_search))
     Point(TopLevel.LIBRARY.icon, stringResource(R.string.first_run_tab_library))
     Point(TopLevel.SETTINGS.icon, stringResource(R.string.first_run_tab_settings))

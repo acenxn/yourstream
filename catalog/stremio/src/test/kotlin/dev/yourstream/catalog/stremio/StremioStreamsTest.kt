@@ -159,4 +159,33 @@ class StremioStreamsTest {
         assertNull(Magnets.parse("magnet:?xt=urn:sha1:abc"))
         assertNull(Magnets.parse("https://example.com"))
     }
+
+    @Test
+    fun rejectsSpoofedLocalHttpUrlsAndNonNumericTmdbIds() {
+        assertFalse(AddonLinks.isLocalHttp("http://evil.com#@127.0.0.1/manifest.json"))
+        assertFalse(AddonLinks.isLocalHttp("http://evil.com\\@127.0.0.1/manifest.json"))
+        assertEquals("550", StremioIds.parse("tmdb:550").tmdbId)
+        assertNull(StremioIds.parse("tmdb:../account").tmdbId)
+        assertNull(StremioIds.parse("tmdb:abc").tmdbId)
+    }
+
+    @Test
+    fun hardensStreamUrlsHeadersMagnetsAndParsesRuntimes() = runTest {
+        val p = provider(mapOf(
+            "/manifest.json" to """{"id":"s","name":"Sec","resources":["stream"],"types":["movie"],"idPrefixes":["tt"]}""",
+            "/stream/movie/tt0111161.json" to """{"streams":[
+                {"name":"BadExternal","externalUrl":"javascript:alert(1)"},
+                {"name":"BadMagnet","url":"magnet:?xt=urn:sha1:invalid"},
+                {"name":"SafeStream","url":"https://cdn.example.com/v.mp4",
+                 "behaviorHints":{"proxyHeaders":{"request":{"Referer":"https://ok.example","Host":"evil.com","Cookie":"a=b","Authorization":"Bearer x","X-Bad":"a\r\nInjected: 1"}}}}
+            ]}""",
+        ))
+        val streams = (p.streams(CatalogType.MOVIE, "tt0111161") as AppResult.Ok).value
+        assertEquals(1, streams.size, "bad externalUrl and malformed magnet are rejected")
+        assertEquals(mapOf("Referer" to "https://ok.example"), streams.single().headers, "dangerous and CRLF headers are filtered")
+
+        assertEquals(105, StremioCatalogProvider.parseRuntimeMinutes("1 h 45 min"))
+        assertEquals(150, StremioCatalogProvider.parseRuntimeMinutes("2h 30m"))
+        assertEquals(120, StremioCatalogProvider.parseRuntimeMinutes("120 min"))
+    }
 }

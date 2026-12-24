@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -41,9 +42,35 @@ class DefaultTelegramSavedMessages @Inject constructor(
         if (doc.size > maxBytes) return AppResult.Err(AppError.InvalidState("Saved file too large (${doc.size} bytes)"))
         (files.download(doc.fileId, priority = 32) as? AppResult.Err)?.let { return it }
         val done = withTimeoutOrNull(DOWNLOAD_TIMEOUT_MS) { files.observeFile(doc.fileId).first { it.isDownloadingCompleted } }
-            ?: return AppResult.Err(AppError.Network("Download of the saved file timed out"))
-        val local = done.localPath?.let(::File)?.takeIf { it.canRead() }
-        if (local != null) return AppResult.Ok(withContext(Dispatchers.IO) { local.readBytes() })
+        if (done == null) {
+            files.cancelDownload(doc.fileId)
+            return AppResult.Err(AppError.Network("Download of the saved file timed out"))
+        }
+        val reportedSize = maxOf(done.size, done.downloadedSize)
+        if (reportedSize > maxBytes) {
+            return AppResult.Err(AppError.InvalidState("Saved file too large ($reportedSize bytes)"))
+        }
+        val localPath = done.localPath
+        if (localPath != null) {
+            val localResult = withContext(Dispatchers.IO) {
+                val local = File(localPath)
+                if (!local.canRead()) {
+                    null
+                } else {
+                    val actualLength = local.length()
+                    if (actualLength > maxBytes) {
+                        AppResult.Err(AppError.InvalidState("Saved file too large ($actualLength bytes)"))
+                    } else {
+                        try {
+                            AppResult.Ok(local.readBytes())
+                        } catch (e: IOException) {
+                            AppResult.Err(AppError.Unknown("Could not read saved file: ${e.message}", e))
+                        }
+                    }
+                }
+            }
+            if (localResult != null) return localResult
+        }
         return files.readPart(doc.fileId, 0, done.size)
     }
 

@@ -77,10 +77,11 @@ object TorrentPlan {
      * [fileName]; else the largest video; else the largest file. Null for an empty torrent.
      */
     fun pickFile(files: List<TorrentFileEntry>, fileIdx: Int?, fileName: String?): TorrentFileEntry? {
-        if (files.isEmpty()) return null
-        fileIdx?.let { i -> files.firstOrNull { it.index == i && it.size > 0 }?.let { return it } }
-        fileName?.takeIf { it.isNotBlank() }?.let { n -> files.firstOrNull { it.name.equals(n, ignoreCase = true) }?.let { return it } }
-        return files.filter { it.extension in VIDEO_EXTENSIONS }.maxByOrNull { it.size } ?: files.maxByOrNull { it.size }
+        val nonEmpty = files.filter { it.size > 0 }
+        if (nonEmpty.isEmpty()) return null
+        fileIdx?.let { i -> nonEmpty.firstOrNull { it.index == i }?.let { return it } }
+        fileName?.takeIf { it.isNotBlank() }?.let { n -> nonEmpty.firstOrNull { it.name.equals(n, ignoreCase = true) }?.let { return it } }
+        return nonEmpty.filter { it.extension in VIDEO_EXTENSIONS }.maxByOrNull { it.size } ?: nonEmpty.maxByOrNull { it.size }
     }
 
     /**

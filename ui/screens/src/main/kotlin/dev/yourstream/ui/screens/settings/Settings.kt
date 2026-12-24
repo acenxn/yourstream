@@ -2,6 +2,7 @@ package dev.yourstream.ui.screens.settings
 
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -395,10 +396,24 @@ internal fun SettingRow(title: String, supporting: String?, icon: androidx.compo
 @Composable
 internal fun SettingToggle(title: String, supporting: String?, icon: androidx.compose.ui.graphics.vector.ImageVector, checked: Boolean, tag: String, onChange: (Boolean) -> Unit) {
     val haptics = dev.yourstream.ui.core.rememberHaptics()
-    ListRow(title, supporting = supporting, leading = { Icon(icon, contentDescription = null) }, onClick = {
-        haptics.perform(if (checked) dev.yourstream.ui.core.Haptic.TOGGLE_OFF else dev.yourstream.ui.core.Haptic.TOGGLE_ON); onChange(!checked)
-    },
-        trailing = { androidx.compose.material3.Switch(checked = checked, onCheckedChange = null) }, modifier = Modifier.testTag(tag))
+    ListRow(
+        title,
+        supporting = supporting,
+        leading = { Icon(icon, contentDescription = null) },
+        onClick = null,
+        trailing = { androidx.compose.material3.Switch(checked = checked, onCheckedChange = null) },
+        modifier = Modifier
+            .testTag(tag)
+            .focusHighlight()
+            .toggleable(
+                value = checked,
+                role = androidx.compose.ui.semantics.Role.Switch,
+                onValueChange = { next ->
+                    haptics.perform(if (next) dev.yourstream.ui.core.Haptic.TOGGLE_ON else dev.yourstream.ui.core.Haptic.TOGGLE_OFF)
+                    onChange(next)
+                },
+            ),
+    )
 }
 
 /** A single-choice dialog. */

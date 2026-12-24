@@ -37,6 +37,7 @@ class VideoDownloads @Inject constructor(
     @PlaybackScope private val scope: CoroutineScope,
 ) {
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val meta = context.getSharedPreferences(PREFS_META, Context.MODE_PRIVATE)
     private val _progress = MutableStateFlow<Map<Long, Float>>(emptyMap())
 
     /** Downloads running now: media id → fraction done. */
@@ -54,6 +55,7 @@ class VideoDownloads @Inject constructor(
         watchers.clear()
         _progress.value = emptyMap()
         prefs.edit().clear().apply()
+        meta.edit().clear().apply()
     }
 
     suspend fun start(target: PlaybackTarget, mediaId: Long): AppResult<Unit> {
@@ -61,23 +63,36 @@ class VideoDownloads @Inject constructor(
             is AppResult.Ok -> r.value
             is AppResult.Err -> return r
         }
-        prefs.edit().apply { keys(media).forEach { putBoolean(it, true) } }.apply()
+        val mediaKeys = keys(media)
+        prefs.edit().apply { mediaKeys.forEach { putBoolean(it, true) } }.apply()
+        saveMeta(mediaId, mediaKeys, media.fileIds)
         if (media.alreadyDownloaded) return AppResult.Ok(Unit)
         val done = HashMap<Int, Long>()
         val finished = HashSet<Int>()
+        val startedIds = mutableListOf<Int>()
         for (id in media.fileIds) {
             val started = files.download(id, priority = PRIORITY, offset = 0, limit = 0)
-            if (started is AppResult.Err) return started
+            if (started is AppResult.Err) {
+                startedIds.forEach { runCatching { files.cancelDownload(it) } }
+                prefs.edit().apply { mediaKeys.forEach { remove(it) } }.apply()
+                clearMeta(mediaId)
+                return started
+            }
             val f = (started as AppResult.Ok).value
+            startedIds += id
             done[id] = f.downloadedSize
             if (f.isDownloadingCompleted) finished += id
+        }
+        if (finished.containsAll(media.fileIds)) {
+            _progress.update { it - mediaId }
+            return AppResult.Ok(Unit)
         }
         _progress.update { it + (mediaId to fraction(media.sizeBytes, done.values.sum())) }
         watchers.remove(mediaId)?.cancel()
         watchers[mediaId] = scope.launch {
             kotlinx.coroutines.flow.merge(*media.fileIds.map { files.observeFile(it) }.toTypedArray()).collect { f ->
                 done[f.id] = f.downloadedSize
-                if (f.isDownloadingCompleted || !f.isDownloadingActive) finished += f.id
+                if (f.isDownloadingCompleted) finished += f.id
                 if (finished.containsAll(media.fileIds)) {
                     _progress.update { it - mediaId }
                     watchers.remove(mediaId)?.cancel()
@@ -93,24 +108,50 @@ class VideoDownloads @Inject constructor(
     private fun keys(media: PlayableMedia): List<String> =
         if (media.isSplit) media.parts.map { it.remoteUniqueId } else listOf(media.remoteUniqueId)
 
-    private suspend fun eachFile(media: PlayableMedia, action: suspend (Int) -> AppResult<Unit>): AppResult<Unit> =
-        media.fileIds.map { action(it) }.firstOrNull { it is AppResult.Err } ?: AppResult.Ok(Unit)
+    private fun saveMeta(mediaId: Long, uniqueKeys: List<String>, fileIds: List<Int>) {
+        meta.edit()
+            .putStringSet("keys:$mediaId", uniqueKeys.toSet())
+            .putStringSet("files:$mediaId", fileIds.map { it.toString() }.toSet())
+            .apply()
+    }
+
+    private fun savedKeys(mediaId: Long): List<String> =
+        meta.getStringSet("keys:$mediaId", null)?.toList().orEmpty()
+
+    private fun savedFileIds(mediaId: Long): List<Int> =
+        meta.getStringSet("files:$mediaId", null)?.mapNotNull { it.toIntOrNull() }.orEmpty()
+
+    private fun clearMeta(mediaId: Long) {
+        meta.edit().remove("keys:$mediaId").remove("files:$mediaId").apply()
+    }
 
     suspend fun cancel(target: PlaybackTarget, mediaId: Long): AppResult<Unit> {
-        val media = (telegramFile(target, mediaId) as? AppResult.Ok)?.value ?: return AppResult.Err(AppError.NotFound("not a Telegram file"))
         watchers.remove(mediaId)?.cancel()
         _progress.update { it - mediaId }
-        prefs.edit().apply { keys(media).forEach { remove(it) } }.apply()
-        return eachFile(media) { files.cancelDownload(it) }
+        val resolved = (telegramFile(target, mediaId) as? AppResult.Ok)?.value
+        val knownKeys = resolved?.let(::keys) ?: savedKeys(mediaId)
+        val knownFileIds = resolved?.fileIds ?: savedFileIds(mediaId)
+        prefs.edit().apply { knownKeys.forEach { remove(it) } }.apply()
+        clearMeta(mediaId)
+        if (knownFileIds.isEmpty()) {
+            return if (knownKeys.isNotEmpty()) AppResult.Ok(Unit) else AppResult.Err(AppError.NotFound("not a Telegram file"))
+        }
+        return knownFileIds.map { files.cancelDownload(it) }.firstOrNull { it is AppResult.Err } ?: AppResult.Ok(Unit)
     }
 
     /** Frees the space: the downloaded copy is deleted (the video stays in Telegram). */
     suspend fun remove(target: PlaybackTarget, mediaId: Long): AppResult<Unit> {
-        val media = (telegramFile(target, mediaId) as? AppResult.Ok)?.value ?: return AppResult.Err(AppError.NotFound("not a Telegram file"))
         watchers.remove(mediaId)?.cancel()
         _progress.update { it - mediaId }
-        prefs.edit().apply { keys(media).forEach { remove(it) } }.apply()
-        return eachFile(media) { files.deleteLocalCopy(it) }
+        val resolved = (telegramFile(target, mediaId) as? AppResult.Ok)?.value
+        val knownKeys = resolved?.let(::keys) ?: savedKeys(mediaId)
+        val knownFileIds = resolved?.fileIds ?: savedFileIds(mediaId)
+        prefs.edit().apply { knownKeys.forEach { remove(it) } }.apply()
+        clearMeta(mediaId)
+        if (knownFileIds.isEmpty()) {
+            return if (knownKeys.isNotEmpty()) AppResult.Ok(Unit) else AppResult.Err(AppError.NotFound("not a Telegram file"))
+        }
+        return knownFileIds.map { files.deleteLocalCopy(it) }.firstOrNull { it is AppResult.Err } ?: AppResult.Ok(Unit)
     }
 
     private suspend fun telegramFile(target: PlaybackTarget, mediaId: Long): AppResult<PlayableMedia> =
@@ -122,6 +163,7 @@ class VideoDownloads @Inject constructor(
     companion object {
         /** The preferences that list kept downloads (account data: cleared on sign-out). */
         const val PREFS = "downloads"
+        private const val PREFS_META = "downloads_meta"
         /** Below playback's priorities (TDLib: 1..32, higher first). */
         private const val PRIORITY = 1
 

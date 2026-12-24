@@ -10,8 +10,11 @@ import dev.yourstream.telegram.api.TelegramMessageRepository
 import dev.yourstream.telegram.api.model.MessageLookup
 import dev.yourstream.telegram.api.model.TelegramFile
 import dev.yourstream.telegram.api.model.TelegramMessageEvent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -36,9 +39,55 @@ class LiveIndexUpdater @Inject constructor(
 
     fun start(scope: CoroutineScope) {
         if (jobs.isNotEmpty()) return
+        val messageQueue = Channel<TelegramMessageEvent>(
+            capacity = MESSAGE_QUEUE_CAPACITY,
+            onBufferOverflow = BufferOverflow.DROP_OLDEST,
+        )
+        val fileQueue = Channel<TelegramFile>(
+            capacity = FILE_QUEUE_CAPACITY,
+            onBufferOverflow = BufferOverflow.DROP_OLDEST,
+        )
         jobs = listOf(
-            scope.launch { messages.events.collect { runCatching { handle(it) }.onFailure { e -> logger.w(TAG, "live update failed", e) } } },
-            scope.launch { files.fileUpdates.collect { runCatching { handleFile(it) } } },
+            scope.launch {
+                try {
+                    messages.events.collect { event -> messageQueue.trySend(event) }
+                } finally {
+                    messageQueue.close()
+                }
+            },
+            scope.launch {
+                for (event in messageQueue) {
+                    try {
+                        handle(event)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        logger.w(TAG, "live update failed", e)
+                    }
+                }
+            },
+            scope.launch {
+                try {
+                    files.fileUpdates.collect { file ->
+                        if (file.isDownloadingCompleted || !file.isDownloadingActive) {
+                            fileQueue.trySend(file)
+                        }
+                    }
+                } finally {
+                    fileQueue.close()
+                }
+            },
+            scope.launch {
+                for (file in fileQueue) {
+                    try {
+                        handleFile(file)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        logger.w(TAG, "live file update failed", e)
+                    }
+                }
+            },
         )
     }
 
@@ -97,5 +146,7 @@ class LiveIndexUpdater @Inject constructor(
 
     private companion object {
         const val TAG = "IndexLive"
+        const val MESSAGE_QUEUE_CAPACITY = 512
+        const val FILE_QUEUE_CAPACITY = 256
     }
 }

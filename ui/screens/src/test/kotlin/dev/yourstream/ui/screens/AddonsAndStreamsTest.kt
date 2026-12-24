@@ -11,6 +11,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performScrollToNode
 import dev.yourstream.catalog.api.AddonStream
 import dev.yourstream.catalog.sync.CatalogAddon
@@ -150,10 +151,12 @@ class AddonsAndStreamsTest {
         compose.onNodeWithTag("stream-group:a").assertTextContains("2 streams", substring = true)
         compose.onNodeWithTag("stream-group:b").assertTextContains("1 stream", substring = true)
         // Add-ons that found nothing or did not answer are named, not hidden; they get no chip.
+        compose.onNodeWithTag("catalog-title").performScrollToKey("streams-missing")
         compose.onNodeWithText("No streams from Gamma.").assertExists()
         compose.onNodeWithText("Did not answer: Delta. Refresh to ask again.").assertExists()
         compose.onNodeWithTag("stream-addon:c").assertDoesNotExist()
 
+        compose.onNodeWithTag("catalog-title").performScrollToKey("streams-tabs")
         compose.onNodeWithTag("stream-addon:b").performClick()
         compose.onNodeWithTag("streams-refresh").performClick()
         assertEquals(listOf(CatalogTitleAction.SelectStreamAddon("b"), CatalogTitleAction.RefreshStreams), actions)

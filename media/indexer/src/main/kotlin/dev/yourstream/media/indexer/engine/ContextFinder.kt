@@ -53,11 +53,19 @@ class ContextFinder(
         return load(chatId, messageId)
     }
 
-    private suspend fun load(chatId: Long, fromMessageId: Long): List<ChatPost>? =
-        when (val r = runCatching { history(chatId, fromMessageId) }.getOrElse { AppResult.Err(dev.yourstream.core.common.AppError.Network()) }) {
-            is AppResult.Ok -> r.value.sortedByDescending { it.messageId }.also { window = it; windowChat = chatId }
+    private suspend fun load(chatId: Long, fromMessageId: Long): List<ChatPost>? {
+        val result = try {
+            history(chatId, fromMessageId)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            AppResult.Err(dev.yourstream.core.common.AppError.Network())
+        }
+        return when (result) {
+            is AppResult.Ok -> result.value.sortedByDescending { it.messageId }.also { window = it; windowChat = chatId }
             is AppResult.Err -> { failed = true; null }
         }
+    }
 
     companion object {
         private val PROMO = Regex("(?i)\\b(join|request|subscribe|backup|follow|click here|how to)\\b|t\\.me/|https?://|@\\w")

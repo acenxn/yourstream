@@ -42,6 +42,8 @@ class TorrentPlanTest {
         assertEquals(2, TorrentPlan.pickFile(files, null, null)?.index, "else the largest video, not the largest file")
         assertEquals(4, TorrentPlan.pickFile(listOf(files[4], files[3]), null, null)?.index, "no video at all: the largest file")
         assertNull(TorrentPlan.pickFile(emptyList(), 0, null))
+        assertNull(TorrentPlan.pickFile(listOf(TorrentFileEntry(0, "empty.mkv", 0)), null, "empty.mkv"), "zero-byte fileName match is skipped")
+        assertNull(TorrentPlan.pickFile(listOf(TorrentFileEntry(0, "empty.mkv", 0)), null, null), "zero-byte fallback is skipped")
         assertEquals("Show.S01E01.mkv", files[1].name)
         assertEquals("mkv", files[1].extension)
     }

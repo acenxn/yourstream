@@ -31,6 +31,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
@@ -64,11 +67,17 @@ import kotlinx.coroutines.delay
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun HeroCarousel(slides: List<HeroSlide>, onOpen: (OpenTarget) -> Unit, modifier: Modifier = Modifier) {
+fun HeroCarousel(
+    slides: List<HeroSlide>,
+    onOpen: (OpenTarget) -> Unit,
+    modifier: Modifier = Modifier,
+    primaryFocus: FocusRequester? = null,
+) {
     if (slides.isEmpty()) return
     val pager = rememberPagerState { slides.size }
     val reduced = LocalReducedMotion.current
     val dragged by pager.interactionSource.collectIsDraggedAsState()
+    var focused by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     val haptics = dev.yourstream.ui.core.rememberHaptics()
     // A tick when a swipe lands on another slide (the auto-advance stays silent).
     var swiped by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
@@ -76,17 +85,18 @@ fun HeroCarousel(slides: List<HeroSlide>, onOpen: (OpenTarget) -> Unit, modifier
     LaunchedEffect(pager.settledPage) { if (swiped) { haptics.perform(dev.yourstream.ui.core.Haptic.SELECT); swiped = false } }
     // Keyed on the settled page: currentPage changes halfway through a move, and restarting
     // there cancelled the animation and left two slides half on screen.
-    LaunchedEffect(pager.settledPage, dragged, reduced, slides.size) {
-        if (reduced || dragged || slides.size < 2) return@LaunchedEffect
+    LaunchedEffect(pager.settledPage, dragged, focused, reduced, slides.size) {
+        if (reduced || dragged || focused || slides.size < 2) return@LaunchedEffect
         delay(ADVANCE_MS)
         pager.animateScrollToPage((pager.settledPage + 1) % slides.size)
     }
     val compact = LocalWindowLayout.current == WindowLayout.COMPACT
     val height = heroHeight()
-    Column(modifier.fillMaxWidth().testTag("hero-carousel")) {
+    Column(modifier.fillMaxWidth().onFocusChanged { focused = it.hasFocus }.testTag("hero-carousel")) {
         val manga = dev.yourstream.ui.core.LocalMangaStyle.current
         HorizontalPager(pager, Modifier.fillMaxWidth().height(height), key = { slides[it].key }) { page ->
-            if (manga) MangaSlide(slides[page], compact, onOpen) else Slide(slides[page], compact, onOpen)
+            val focusMod = if (page == pager.currentPage && primaryFocus != null) Modifier.focusRequester(primaryFocus) else Modifier
+            if (manga) MangaSlide(slides[page], compact, onOpen, focusMod) else Slide(slides[page], compact, onOpen, focusMod)
         }
         if (manga) MangaDots(slides.size, pager.currentPage, Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp))
         else Dots(slides.size, pager.currentPage, Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp))
@@ -114,7 +124,7 @@ fun HeroCarouselPlaceholder(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun Slide(s: HeroSlide, compact: Boolean, onOpen: (OpenTarget) -> Unit) {
+private fun Slide(s: HeroSlide, compact: Boolean, onOpen: (OpenTarget) -> Unit, actionModifier: Modifier = Modifier) {
     val background = MaterialTheme.colorScheme.background
     Box(Modifier.fillMaxSize().testTag("hero-slide:${s.key}")) {
         // With the title's logo drawn over it, artwork without the title printed on it.
@@ -156,8 +166,11 @@ private fun Slide(s: HeroSlide, compact: Boolean, onOpen: (OpenTarget) -> Unit) 
             }
             Button(
                 onClick = { onOpen(s.open) }, shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-                modifier = Modifier.heightIn(min = 52.dp).width(220.dp).focusHighlight(CircleShape).testTag("hero-details"),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.onBackground,
+                    contentColor = MaterialTheme.colorScheme.background,
+                ),
+                modifier = actionModifier.heightIn(min = 52.dp).width(220.dp).focusHighlight(CircleShape).testTag("hero-details"),
             ) { Text(stringResource(R.string.hero_view_details), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
         }
     }
@@ -169,7 +182,7 @@ private fun Slide(s: HeroSlide, compact: Boolean, onOpen: (OpenTarget) -> Unit) 
  * lettering, the rating in an ink box, and a white action button, like Home's manga hero.
  */
 @Composable
-private fun MangaSlide(s: HeroSlide, compact: Boolean, onOpen: (OpenTarget) -> Unit) {
+private fun MangaSlide(s: HeroSlide, compact: Boolean, onOpen: (OpenTarget) -> Unit, actionModifier: Modifier = Modifier) {
     val g = dev.yourstream.ui.core.LocalDimens.current.gutter
     val panel = MaterialTheme.shapes.large
     Box(Modifier.fillMaxSize().padding(horizontal = g, vertical = 8.dp).testTag("hero-slide:${s.key}")) {
@@ -213,7 +226,7 @@ private fun MangaSlide(s: HeroSlide, compact: Boolean, onOpen: (OpenTarget) -> U
                 Button(
                     onClick = { onOpen(s.open) }, shape = MaterialTheme.shapes.small,
                     colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-                    modifier = Modifier.padding(top = 4.dp).heightIn(min = 48.dp).border(2.dp, Color.Black, MaterialTheme.shapes.small)
+                    modifier = actionModifier.padding(top = 4.dp).heightIn(min = 48.dp).border(2.dp, Color.Black, MaterialTheme.shapes.small)
                         .focusHighlight(MaterialTheme.shapes.small).testTag("hero-details"),
                 ) { Text(stringResource(R.string.hero_view_details).uppercase(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold) }
             }

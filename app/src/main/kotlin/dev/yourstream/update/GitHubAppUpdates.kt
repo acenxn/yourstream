@@ -64,13 +64,13 @@ class GitHubAppUpdates @Inject constructor(@ApplicationContext private val conte
         )
     }
 
-    override suspend fun downloadAndInstall() {
-        val r = release ?: return
+    override suspend fun downloadAndInstall() = lock.withLock {
+        val r = release ?: return@withLock
         val file = apkFile(r.version)
         if (!(file.exists() && (r.size <= 0 || file.length() == r.size))) {
             _state.value = UpdateState.Downloading(r.version, 0f)
             val ok = withContext(Dispatchers.IO) { runCatching { download(r, file) } }
-            if (ok.isFailure) { _state.value = UpdateState.Failed(ok.exceptionOrNull()?.message ?: "Download failed"); return }
+            if (ok.isFailure) { _state.value = UpdateState.Failed(ok.exceptionOrNull()?.message ?: "Download failed"); return@withLock }
         }
         // The release's SHA256SUMS.txt must list this APK with the same checksum: a damaged or
         // swapped file is deleted, never installed. (Android also checks the APK's signature.)
@@ -78,14 +78,14 @@ class GitHubAppUpdates @Inject constructor(@ApplicationContext private val conte
         if (verified.isFailure) {
             file.delete()
             _state.value = UpdateState.Failed(verified.exceptionOrNull()?.message ?: "The update could not be checked. Nothing was installed.")
-            return
+            return@withLock
         }
         install(r.version, file)
     }
 
     /** Back in the app after allowing "Install unknown apps": continue the install by itself. */
-    override suspend fun onAppResumed() {
-        val waiting = _state.value as? UpdateState.NeedsPermission ?: return
+    override suspend fun onAppResumed() = lock.withLock {
+        val waiting = _state.value as? UpdateState.NeedsPermission ?: return@withLock
         if (canInstall()) install(waiting.version, apkFile(waiting.version))
     }
 
@@ -102,7 +102,7 @@ class GitHubAppUpdates @Inject constructor(@ApplicationContext private val conte
         }
     }
 
-    private fun install(version: String, file: File) {
+    private suspend fun install(version: String, file: File) {
         if (!file.exists()) { _state.value = UpdateState.Failed("The downloaded update is missing. Try again."); return }
         if (!canInstall()) {
             // Android 8+: the user allows installs from YourStream once; we continue on return.
@@ -115,9 +115,17 @@ class GitHubAppUpdates @Inject constructor(@ApplicationContext private val conte
             return
         }
         _state.value = UpdateState.Installing(version)
-        runCatching { installWithSession(file) }.onFailure {
+        val sessionResult = withContext(Dispatchers.IO) { runCatching { installWithSession(file) } }
+        sessionResult.onFailure {
             // Some devices refuse sessions from apps; the classic installer screen still works.
-            runCatching { installWithIntent(file) }.onFailure { e -> _state.value = UpdateState.Failed(e.message ?: "Could not start the installer") }
+            runCatching { installWithIntent(file) }.fold(
+                onSuccess = {
+                    // Intent installs do not notify UpdateInstallReceiver; reset state so future check() calls aren't blocked.
+                    val r = release
+                    _state.value = if (r != null && r.version == version) UpdateState.Available(version, r.notes, r.size) else UpdateState.Idle
+                },
+                onFailure = { e -> _state.value = UpdateState.Failed(e.message ?: "Could not start the installer") },
+            )
         }
     }
 
@@ -129,14 +137,19 @@ class GitHubAppUpdates @Inject constructor(@ApplicationContext private val conte
             setSize(file.length())
         }
         val id = installer.createSession(params)
-        installer.openSession(id).use { session ->
-            session.openWrite("base.apk", 0, file.length()).use { out ->
-                file.inputStream().use { it.copyTo(out) }
-                session.fsync(out)
+        try {
+            installer.openSession(id).use { session ->
+                session.openWrite("base.apk", 0, file.length()).use { out ->
+                    file.inputStream().use { it.copyTo(out) }
+                    session.fsync(out)
+                }
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+                val pending = PendingIntent.getBroadcast(context, id, Intent(context, UpdateInstallReceiver::class.java).setPackage(context.packageName), flags)
+                session.commit(pending.intentSender)
             }
-            val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
-            val pending = PendingIntent.getBroadcast(context, id, Intent(context, UpdateInstallReceiver::class.java).setPackage(context.packageName), flags)
-            session.commit(pending.intentSender)
+        } catch (t: Throwable) {
+            runCatching { installer.abandonSession(id) }
+            throw t
         }
     }
 
@@ -155,46 +168,60 @@ class GitHubAppUpdates @Inject constructor(@ApplicationContext private val conte
         file.parentFile?.mkdirs()
         val part = File(file.parentFile, file.name + ".part")
         val conn = connect(r.apkUrl)
-        val total = conn.contentLengthLong.takeIf { it > 0 } ?: r.size
-        conn.inputStream.use { input ->
-            part.outputStream().use { out ->
-                val buf = ByteArray(64 * 1024)
-                var done = 0L
-                var shown = -1
-                while (true) {
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    out.write(buf, 0, n)
-                    done += n
-                    val percent = if (total > 0) (done * 100 / total).toInt() else -1
-                    if (percent != shown) { shown = percent; _state.value = UpdateState.Downloading(r.version, if (total > 0) done.toFloat() / total else null) }
+        try {
+            val total = conn.contentLengthLong.takeIf { it > 0 } ?: r.size
+            conn.inputStream.use { input ->
+                part.outputStream().use { out ->
+                    val buf = ByteArray(64 * 1024)
+                    var done = 0L
+                    var shown = -1
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        done += n
+                        val percent = if (total > 0) (done * 100 / total).toInt() else -1
+                        if (percent != shown) { shown = percent; _state.value = UpdateState.Downloading(r.version, if (total > 0) done.toFloat() / total else null) }
+                    }
                 }
             }
+            if (total > 0 && part.length() != total) { part.delete(); error("The download was interrupted. Try again.") }
+            if (!part.renameTo(file)) error("Could not save the update")
+        } finally {
+            conn.disconnect()
         }
-        if (total > 0 && part.length() != total) { part.delete(); error("The download was interrupted. Try again.") }
-        if (!part.renameTo(file)) error("Could not save the update")
     }
 
-    private fun apkFile(version: String) = File(File(context.cacheDir, "updates"), "YourStream-$version.apk")
+    private fun apkFile(version: String) = File(File(context.cacheDir, "updates"), "YourStream-${sanitizeVersion(version)}.apk")
 
     private data class Release(val version: String, val notes: String, val apkUrl: String, val size: Long, val apkName: String, val sumsUrl: String?)
 
     private fun verify(r: Release, file: File) {
         val sumsUrl = r.sumsUrl ?: error("This release has no checksums, so the update was not installed.")
-        val sums = connect(sumsUrl).inputStream.bufferedReader().use { it.readText() }
+        val conn = connect(sumsUrl)
+        val sums = try {
+            conn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
         val expected = parseChecksums(sums)[r.apkName] ?: error("This release's checksums do not list the update, so it was not installed.")
         if (!sha256(file).equals(expected, ignoreCase = true)) error("The downloaded update is damaged or was changed. Nothing was installed. Try again.")
     }
 
     private fun latestRelease(): Release? {
         val conn = connect("https://api.github.com/repos/${BuildConfig.UPDATE_REPO}/releases/latest", "application/vnd.github+json")
-        val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+        val body = try {
+            conn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+        val json = JSONObject(body)
         val tag = json.optString("tag_name").ifBlank { return null }
         val assets = json.optJSONArray("assets") ?: return null
         val list = (0 until assets.length()).map { assets.getJSONObject(it) }
         val i = pickApk(list.map { it.optString("name") }, Build.SUPPORTED_ABIS.toList()) ?: return null
         val a = list[i]
-        val sums = list.firstOrNull { it.optString("name") == CHECKSUMS }?.optString("browser_download_url")
+        val sums = list.firstOrNull { it.optString("name") == CHECKSUMS }?.optString("browser_download_url")?.ifBlank { null }
         return Release(tag.removePrefix("v"), json.optString("body"), a.getString("browser_download_url"), a.optLong("size"), a.optString("name"), sums)
     }
 
@@ -207,16 +234,25 @@ class GitHubAppUpdates @Inject constructor(@ApplicationContext private val conte
             setRequestProperty("User-Agent", "YourStream/$installedVersion (Android)")
             accept?.let { setRequestProperty("Accept", it) }
         }
-        val code = conn.responseCode
+        val code = try {
+            conn.responseCode
+        } catch (t: Throwable) {
+            conn.disconnect()
+            throw t
+        }
         if (code !in 200..299) { conn.disconnect(); throw IllegalStateException("GitHub answered $code") }
         return conn
     }
 
     companion object {
-        private val ABI_SUFFIX = Regex("-(arm64-v8a|armeabi-v7a|x86_64|x86)\\.apk$")
+        private val ABI_SUFFIX = Regex("-(arm64-v8a|armeabi-v7a|armeabi|x86_64|x86|riscv64)\\.apk$")
+        private val UNSAFE_VERSION_CHARS = Regex("[^A-Za-z0-9._-]")
 
         /** The checksum file each release carries (written by .github/workflows/release.yml). */
         const val CHECKSUMS = "SHA256SUMS.txt"
+
+        /** Replaces path-unsafe characters in a release version before using it in a filename. */
+        fun sanitizeVersion(version: String): String = UNSAFE_VERSION_CHARS.replace(version, "_")
 
         /** `sha256sum` output ("<64 hex>  <name>", "*" before the name in binary mode) → name to checksum (pure; tested). */
         fun parseChecksums(text: String): Map<String, String> = text.lineSequence()
@@ -235,23 +271,47 @@ class GitHubAppUpdates @Inject constructor(@ApplicationContext private val conte
 
         /**
          * Which release asset to install: the APK built for the device's preferred CPU type
-         * ("YourStream-v0.8.0-arm64-v8a.apk"), else the universal APK, else any APK (pure; tested).
+         * ("YourStream-v0.8.0-arm64-v8a.apk"), else the universal APK, else a legacy unsplit APK
+         * without an ABI suffix. Never falls back to an incompatible ABI APK (pure; tested).
          */
         fun pickApk(names: List<String>, abis: List<String>): Int? {
             for (abi in abis) names.indexOfFirst { it.endsWith("-$abi.apk") }.takeIf { it >= 0 }?.let { return it }
-            names.indexOfFirst { it.endsWith(".apk") && !ABI_SUFFIX.containsMatchIn(it) }.takeIf { it >= 0 }?.let { return it }
-            return names.indexOfFirst { it.endsWith(".apk") }.takeIf { it >= 0 }
+            names.indexOfFirst { it.endsWith("-universal.apk") }.takeIf { it >= 0 }?.let { return it }
+            return names.indexOfFirst { it.endsWith(".apk") && !ABI_SUFFIX.containsMatchIn(it) }.takeIf { it >= 0 }
         }
 
-        /** "0.10.0" > "0.9.2"; non-numeric parts are ignored (pure). */
+        /** "0.10.0" > "0.9.2", "1.0.0" > "1.0.0-beta.1" (SemVer core + pre-release; pure). */
         fun newer(candidate: String, installed: String): Boolean {
-            fun parts(v: String) = v.removePrefix("v").split('.', '-').map { p -> p.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
-            val a = parts(candidate); val b = parts(installed)
-            for (i in 0 until maxOf(a.size, b.size)) {
-                val x = a.getOrElse(i) { 0 }; val y = b.getOrElse(i) { 0 }
+            fun splitVersion(v: String): Pair<List<Int>, String?> {
+                val cleaned = v.trim().removePrefix("v").removePrefix("V").substringBefore('+')
+                val dash = cleaned.indexOf('-')
+                val core = if (dash >= 0) cleaned.substring(0, dash) else cleaned
+                val pre = if (dash >= 0) cleaned.substring(dash + 1).ifBlank { null } else null
+                return core.split('.').map { p -> p.takeWhile(Char::isDigit).toIntOrNull() ?: 0 } to pre
+            }
+            val (aCore, aPre) = splitVersion(candidate)
+            val (bCore, bPre) = splitVersion(installed)
+            for (i in 0 until maxOf(aCore.size, bCore.size)) {
+                val x = aCore.getOrElse(i) { 0 }; val y = bCore.getOrElse(i) { 0 }
                 if (x != y) return x > y
             }
-            return false
+            if (aPre == null && bPre == null) return false
+            if (aPre == null) return true
+            if (bPre == null) return false
+            val aIds = aPre.split('.', '-')
+            val bIds = bPre.split('.', '-')
+            for (i in 0 until minOf(aIds.size, bIds.size)) {
+                val x = aIds[i]; val y = bIds[i]
+                if (x == y) continue
+                val xi = x.toIntOrNull(); val yi = y.toIntOrNull()
+                return when {
+                    xi != null && yi != null -> xi > yi
+                    xi != null -> false
+                    yi != null -> true
+                    else -> x > y
+                }
+            }
+            return aIds.size > bIds.size
         }
     }
 }

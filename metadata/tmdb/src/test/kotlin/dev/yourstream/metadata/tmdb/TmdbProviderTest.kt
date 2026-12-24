@@ -215,4 +215,33 @@ class TmdbProviderTest {
         // Elsewhere: the US rating.
         assertEquals("R", (p.details(MetadataType.MOVIE, null, "555", "ta-IN", "DE") as AppResult.Ok).value.certification)
     }
+
+    @Test
+    fun nonNumericTmdbIdsAreRejectedBeforeSendingRequest() = runTest {
+        val p = provider { HttpStatusCode.OK to "{}" }
+        assertIs<AppError.InvalidInput>((p.movie("../account", null) as AppResult.Err).error)
+        assertIs<AppError.InvalidInput>((p.series("12/credits", null) as AppResult.Err).error)
+        assertIs<AppError.InvalidInput>((p.details(MetadataType.MOVIE, null, "tmdb:1?foo=bar", null, null) as AppResult.Err).error)
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test
+    fun detailsCacheExpiresAfterTtl() = runTest {
+        var now = 1_000_000L
+        val engine = MockEngine { req ->
+            requests += req
+            respond("""{"id":555,"title":"Film"}""", HttpStatusCode.OK, json)
+        }
+        val p = TmdbProvider(HttpClients.create(engine), TmdbConfig(apiKey = "k123"), clock = dev.yourstream.core.common.Clock { now })
+        assertTrue(p.details(MetadataType.MOVIE, null, "555", "en", "US") is AppResult.Ok)
+        assertEquals(1, requests.size)
+        // Within TTL: cached.
+        now += 60_000L
+        assertTrue(p.details(MetadataType.MOVIE, null, "555", "en", "US") is AppResult.Ok)
+        assertEquals(1, requests.size)
+        // Past 6h TTL: refetched.
+        now += 7L * 60 * 60 * 1000
+        assertTrue(p.details(MetadataType.MOVIE, null, "555", "en", "US") is AppResult.Ok)
+        assertEquals(2, requests.size)
+    }
 }

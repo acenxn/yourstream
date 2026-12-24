@@ -41,6 +41,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -71,6 +72,7 @@ class HomeViewModel @Inject constructor(
     private val indexingMonitor: IndexingMonitor,
     private val homeCatalogs: HomeCatalogs,
     private val heroSource: dev.yourstream.ui.screens.HeroSlides = dev.yourstream.ui.screens.HeroSlides { kotlinx.coroutines.flow.flowOf(emptyList()) },
+    private val refreshSources: dev.yourstream.ui.screens.HomeSourcesRefresher = dev.yourstream.ui.screens.HomeSourcesRefresher {},
 ) : ViewModel() {
     private val retry = MutableStateFlow(0)
 
@@ -89,16 +91,18 @@ class HomeViewModel @Inject constructor(
     }
 
     /** Continue the most recent thing; else feature the newest arrival. */
-    private val hero: Flow<UiState<HeroItem>> = combine(watch.continueWatching(1), watch.recentlyAdded(1)) { cw, added ->
-        cw.firstOrNull()?.let { heroOf(it, artwork.poster(it.target.itemId)) }
-            ?: added.firstOrNull()?.let { a ->
-                HeroItem(HeroItem.Kind.NEW, "hero:${a.itemId}", a.title, a.year?.toString(), artwork.poster(a.itemId), null,
-                    primary = if (a.kind == LibraryKind.SERIES) OpenTarget.Details(a.itemId) else OpenTarget.Play(PlaybackTarget(a.itemId)),
-                    secondary = OpenTarget.Details(a.itemId))
-            }
-    }.map { it?.let { h -> UiState.Content(h) } ?: UiState.Empty(EmptyKind.LIBRARY_EMPTY) }
-        .onStart { emit(UiState.Loading) }
-        .catch { emit(UiState.Error(it.toUiError())) }
+    private val hero: Flow<UiState<HeroItem>> = retry.flatMapLatest {
+        combine(watch.continueWatching(1), watch.recentlyAdded(1)) { cw, added ->
+            cw.firstOrNull()?.let { heroOf(it, artwork.poster(it.target.itemId)) }
+                ?: added.firstOrNull()?.let { a ->
+                    HeroItem(HeroItem.Kind.NEW, "hero:${a.itemId}", a.title, a.year?.toString(), artwork.poster(a.itemId), null,
+                        primary = if (a.kind == LibraryKind.SERIES) OpenTarget.Details(a.itemId) else OpenTarget.Play(PlaybackTarget(a.itemId)),
+                        secondary = OpenTarget.Details(a.itemId))
+                }
+        }.map { it?.let { h -> UiState.Content(h) } ?: UiState.Empty(EmptyKind.LIBRARY_EMPTY) }
+            .onStart { emit(UiState.Loading) }
+            .catch { emit(UiState.Error(it.toUiError())) }
+    }
 
     private val banner: Flow<HomeBanner?> = combine(auth.state, index.observeChats(), telegram.connectionState) { a, chats, conn ->
         when {
@@ -111,6 +115,19 @@ class HomeViewModel @Inject constructor(
 
     private val count: Flow<Int?> = media.count(LibraryQuery()).map<Int, Int?> { it }.catch { emit(null) }
 
+    private fun <T> Flow<T>.debounceAfterFirst(timeoutMillis: Long): Flow<T> = kotlinx.coroutines.flow.flow {
+        var first = true
+        emitAll(
+            this@debounceAfterFirst.debounce {
+                if (first) {
+                    first = false
+                    0L
+                } else {
+                    timeoutMillis
+                }
+            },
+        )
+    }
 
     /** Rows from the user's catalog add-ons (Settings → Add-ons); reloaded when they change. */
     /** Null while the first answer is loading. */
@@ -121,15 +138,17 @@ class HomeViewModel @Inject constructor(
      * Recommendations from the local watch profile (nothing leaves the device), recomputed when the
      * viewing history or the library changes.
      */
-    private val forYou: Flow<UiState<ForYou>> = combine(watch.recentlyWatched(1), count.debounce(RECOMMEND_DEBOUNCE_MS)) { recent, n -> recent.firstOrNull()?.lastWatchedAt to n }
-        .distinctUntilChanged()
-        .mapLatest {
-            val r = assistant.recommendations(FOR_YOU)
-            val tiles = r.items.mapIndexed { i, a -> Presentation.tile(a, if (i < 12) artwork.poster(a.itemId) else null) }
-            if (tiles.isEmpty()) UiState.Empty(EmptyKind.GENERIC) else UiState.Content(ForYou(r.basis, tiles))
-        }
-        .onStart { emit(UiState.Loading) }
-        .catch { emit(UiState.Error(it.toUiError())) }
+    private val forYou: Flow<UiState<ForYou>> = retry.flatMapLatest {
+        combine(watch.recentlyWatched(1), count.debounceAfterFirst(RECOMMEND_DEBOUNCE_MS)) { recent, n -> recent.firstOrNull()?.lastWatchedAt to n }
+            .distinctUntilChanged()
+            .mapLatest {
+                val r = assistant.recommendations(FOR_YOU)
+                val tiles = r.items.mapIndexed { i, a -> Presentation.tile(a, if (i < 12) artwork.poster(a.itemId) else null) }
+                if (tiles.isEmpty()) UiState.Empty(EmptyKind.GENERIC) else UiState.Content(ForYou(r.basis, tiles))
+            }
+            .onStart { emit(UiState.Loading) }
+            .catch { emit(UiState.Error(it.toUiError())) }
+    }
 
     /** The hero carousel from the user's hero catalogs (empty while loading or with none picked). */
     // Null until the first answer: Home then keeps the carousel's space instead of flashing the
@@ -148,7 +167,10 @@ class HomeViewModel @Inject constructor(
 
     fun onAction(action: HomeAction) {
         when (action) {
-            HomeAction.Retry -> retry.value++
+            HomeAction.Retry -> {
+                retry.value++
+                refreshSources.refresh()
+            }
             is HomeAction.Tile -> viewModelScope.launch { actions.run(action.action) }
         }
     }

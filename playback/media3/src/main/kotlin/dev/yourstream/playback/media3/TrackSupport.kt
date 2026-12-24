@@ -22,15 +22,20 @@ import dev.yourstream.playback.tracks.TrackSignature
 import dev.yourstream.telegram.api.TelegramFileRepository
 import dev.yourstream.telegram.api.TelegramMessageRepository
 import dev.yourstream.telegram.api.model.MessageLookup
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -89,8 +94,11 @@ class RoomTrackPreferenceStore @Inject constructor(private val db: YourStreamDat
         val audio = TrackSignature.decode(r.audioSignature)?.takeIf { r.audioLanguage == null || it.language == r.audioLanguage }
             ?: r.audioLanguage?.let { TrackSignature(it, null) }
         val subtitle = when {
-            r.subtitleSignature != null -> TrackSignature.decode(r.subtitleSignature)?.let { SubtitleChoice.Track(it) }
             !r.subtitlesEnabled -> SubtitleChoice.Off
+            r.subtitleSignature != null -> TrackSignature.decode(r.subtitleSignature)
+                ?.takeIf { r.subtitleLanguage == null || it.language == r.subtitleLanguage }
+                ?.let { SubtitleChoice.Track(it) }
+                ?: r.subtitleLanguage?.let { SubtitleChoice.Track(TrackSignature(it, null)) }
             r.subtitleLanguage != null -> SubtitleChoice.Track(TrackSignature(r.subtitleLanguage, null))
             else -> null
         }
@@ -163,14 +171,18 @@ class ExternalSubtitleLoader @Inject constructor(
         val tracks = subtitles.subtitles(target, mediaId).first().filter { it.source != SubtitleSource.EMBEDDED }
         return kotlinx.coroutines.coroutineScope {
             tracks.map { t ->
-                async {
+                async(Dispatchers.IO) {
                     withTimeoutOrNull(perFileTimeoutMs) {
-                        runCatching {
+                        try {
                             when (t.source) {
                                 SubtitleSource.LOCAL -> t.localPath?.let { prepare("ext:${t.id}", File(it), t.format, t.language, t.label, t.forced, t.sdh, File(it).name, TrackOrigin.LOCAL) }
                                 else -> t.mediaId?.let { telegramFile(it) }?.let { (file, name) -> prepare("ext:${t.id}", file, t.format, t.language, t.label, t.forced, t.sdh, name, TrackOrigin.EXTERNAL) }
                             }
-                        }.getOrNull()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                            null
+                        }
                     }
                 }
             }.awaitAll().filterNotNull()
@@ -186,31 +198,66 @@ class ExternalSubtitleLoader @Inject constructor(
             is AppResult.Err -> (files.getFile(row.fileId) as? AppResult.Ok)?.value?.takeIf { it.remoteUniqueId == row.fileUniqueId }
         } ?: return null
         val done = if (file.isDownloadingCompleted) file else {
-            files.download(file.id, priority = 16)
-            files.observeFile(file.id).first { it.isDownloadingCompleted }
+            when (val started = files.download(file.id, priority = 16)) {
+                is AppResult.Err -> return null
+                is AppResult.Ok -> if (started.value.isDownloadingCompleted) started.value else {
+                    try {
+                        files.observeFile(file.id).first { it.isDownloadingCompleted }
+                    } catch (e: CancellationException) {
+                        withContext(NonCancellable) { runCatching { files.cancelDownload(file.id) } }
+                        throw e
+                    }
+                }
+            }
         }
         val path = done.localPath ?: return null
         return File(path) to row.fileName
     }
 
-    private fun prepare(id: String, source: File, format: String?, language: String?, label: String?, forced: Boolean, sdh: Boolean, fileName: String, origin: TrackOrigin): SideloadedSubtitle? {
-        val mime = mimeFor(format, fileName) ?: return null
-        if (!source.canRead() || source.length() > maxBytes) return null
-        val text = decode(source.readBytes())
-        val dir = File(appContext.cacheDir, "subtitles").apply { mkdirs() }
-        val copy = File(dir, id.replace(':', '_') + "." + fileName.substringAfterLast('.', "srt").lowercase())
-        copy.writeText(text, Charsets.UTF_8)
-        return SideloadedSubtitle(id, copy.absolutePath, mime, language, label ?: fileName, forced, sdh, fileName, SubtitleContent.guess(text), origin)
+    private suspend fun prepare(id: String, source: File, format: String?, language: String?, label: String?, forced: Boolean, sdh: Boolean, fileName: String, origin: TrackOrigin): SideloadedSubtitle? =
+        withContext(Dispatchers.IO) {
+            val mime = mimeFor(format, fileName) ?: return@withContext null
+            if (!source.canRead() || source.length() > maxBytes) return@withContext null
+            val text = decode(source.readBytes())
+            val dir = File(appContext.cacheDir, "subtitles").apply { mkdirs() }
+            val ext = fileName.substringAfterLast('.', "srt").lowercase(Locale.ROOT)
+            val copy = File(dir, id.replace(':', '_') + "." + ext)
+            copy.writeText(text, Charsets.UTF_8)
+            pruneCacheDir(dir, keep = copy)
+            SideloadedSubtitle(id, copy.absolutePath, mime, language, label ?: fileName, forced, sdh, fileName, SubtitleContent.guess(text), origin)
+        }
+
+    private fun pruneCacheDir(dir: File, keep: File) {
+        val all = dir.listFiles()?.filter { it.isFile } ?: return
+        var totalBytes = all.sumOf { it.length() }
+        if (all.size <= MAX_CACHE_FILES && totalBytes <= MAX_CACHE_BYTES) return
+        var remaining = all.size
+        for (f in all.sortedBy { it.lastModified() }) {
+            if (remaining <= MAX_CACHE_FILES && totalBytes <= MAX_CACHE_BYTES) break
+            if (f == keep) continue
+            val len = f.length()
+            if (f.delete()) {
+                remaining--
+                totalBytes -= len
+            }
+        }
     }
 
     companion object {
+        private const val MAX_CACHE_FILES = 64
+        private const val MAX_CACHE_BYTES = 16L * 1024 * 1024
+
         /** Media3 MIME type for a text subtitle format, or null when not renderable. */
-        fun mimeFor(format: String?, fileName: String?): String? = when ((format ?: fileName?.substringAfterLast('.', ""))?.lowercase()) {
-            "srt", "subrip" -> "application/x-subrip"
-            "ass", "ssa" -> "text/x-ssa"
-            "vtt", "webvtt" -> "text/vtt"
-            "ttml", "dfxp", "xml" -> "application/ttml+xml"
-            else -> null
+        fun mimeFor(format: String?, fileName: String?): String? {
+            val ext = format?.trim()?.removePrefix(".")?.takeIf { it.isNotEmpty() }
+                ?: fileName?.substringAfterLast('.', "")?.trim()?.takeIf { it.isNotEmpty() }
+            return when (ext?.lowercase(Locale.ROOT)) {
+                "srt", "subrip" -> "application/x-subrip"
+                "ass", "ssa" -> "text/x-ssa"
+                "vtt", "webvtt" -> "text/vtt"
+                "ttml", "dfxp", "xml" -> "application/ttml+xml"
+                else -> null
+            }
         }
 
         /** BOM → that encoding; valid UTF-8 → UTF-8; otherwise Windows-1252 (common for old .srt files). */

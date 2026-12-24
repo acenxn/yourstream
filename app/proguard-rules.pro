@@ -15,3 +15,6 @@
 # Readable stack traces in crash reports (the mapping file is kept with each release build).
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+
+# Enums persisted by name in Room/prefs and restored via valueOf().
+-keepclassmembers enum dev.yourstream.** { *; }

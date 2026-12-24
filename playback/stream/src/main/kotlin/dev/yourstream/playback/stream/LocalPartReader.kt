@@ -51,8 +51,17 @@ internal class LocalPartReader(
             raf = RandomAccessFile(f, "r")
             path = currentPath
         }
-        val file = raf!!
-        if (position >= file.length()) return 0 // sparse tail not materialised yet
+        var file = raf!!
+        if (position >= file.length()) {
+            // The file may have been recreated at the same path; reopen once before falling back.
+            closeFile()
+            val f = File(currentPath)
+            if (!f.canRead()) throw IOException("cannot read $currentPath")
+            file = RandomAccessFile(f, "r")
+            raf = file
+            path = currentPath
+            if (position >= file.length()) return 0 // sparse tail not materialised yet
+        }
         file.seek(position)
         return file.read(buffer, offset, length).coerceAtLeast(0)
     }

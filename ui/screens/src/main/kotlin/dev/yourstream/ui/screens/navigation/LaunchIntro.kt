@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -59,13 +60,14 @@ fun LaunchIntro(logo: Painter, onDone: () -> Unit, modifier: Modifier = Modifier
     val lift = remember { Animatable(0f) }
     val word = remember { Animatable(0f) }
     val fade = remember { Animatable(1f) }
+    val currentOnDone by androidx.compose.runtime.rememberUpdatedState(onDone)
     val scope = rememberCoroutineScope()
     val finished = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
     fun finish() {
         if (!finished.compareAndSet(false, true)) return
         scope.launch {
             fade.animateTo(0f, tween(if (reduced) 120 else 260, easing = FastOutSlowInEasing))
-            onDone()
+            currentOnDone()
         }
     }
     LaunchedEffect(Unit) {
@@ -97,8 +99,11 @@ fun LaunchIntro(logo: Painter, onDone: () -> Unit, modifier: Modifier = Modifier
             Image(
                 logo, contentDescription = null,
                 modifier = Modifier.size(288.dp)
-                    .offset(y = (-36).dp * lift.value)
-                    .graphicsLayer { scaleX = scale.value; scaleY = scale.value },
+                    .graphicsLayer {
+                        translationY = (-36).dp.toPx() * lift.value
+                        scaleX = scale.value
+                        scaleY = scale.value
+                    },
             )
             Text(
                 "YourStream",
@@ -107,8 +112,10 @@ fun LaunchIntro(logo: Painter, onDone: () -> Unit, modifier: Modifier = Modifier
                     shadow = Shadow(Stamp, Offset(5f, 5f), 0f),
                 ),
                 modifier = Modifier
-                    .offset(y = (-84).dp + 24.dp * (1f - word.value))
-                    .graphicsLayer { alpha = word.value },
+                    .graphicsLayer {
+                        translationY = (-84).dp.toPx() + 24.dp.toPx() * (1f - word.value)
+                        alpha = word.value
+                    },
             )
         }
     }

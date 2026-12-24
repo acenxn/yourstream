@@ -16,6 +16,7 @@ import dev.yourstream.core.database.entity.ItemMetadataEntity
 import dev.yourstream.core.database.entity.LibraryAliasEntity
 import dev.yourstream.core.database.entity.LibraryItemEntity
 import dev.yourstream.core.database.entity.LibraryItemLanguageEntity
+import dev.yourstream.core.database.entity.MediaEntity
 import dev.yourstream.core.database.entity.MediaLinkEntity
 import dev.yourstream.core.database.entity.SeasonEntity
 import dev.yourstream.core.database.entity.WatchStateEntity
@@ -81,7 +82,7 @@ interface LibraryDao {
     suspend fun repointAliases(source: Long, target: Long)
 
     /** Dated movies sharing a title key, to attach a year-less file when there is exactly one. */
-    @Query("SELECT id FROM library_item WHERE kind = 'MOVIE' AND normalized_title = :key AND hidden = 0 LIMIT 2")
+    @Query("SELECT id FROM library_item WHERE kind = 'MOVIE' AND normalized_title = :key AND year IS NOT NULL AND hidden = 0 LIMIT 2")
     suspend fun moviesByTitle(key: String): List<Long>
 
     @Query("SELECT id FROM library_item WHERE kind = 'SERIES' AND normalized_title = :key LIMIT 1")

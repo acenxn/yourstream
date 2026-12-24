@@ -169,7 +169,11 @@ fun AdaptiveShell(
                     )
                 }
             }
-            withStatus(Modifier.weight(1f))
+            withStatus(
+                Modifier.weight(1f)
+                    .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.statusBars)
+                    .navigationBarsPadding(),
+            )
         }
 
         WindowLayout.EXPANDED -> PermanentNavigationDrawer(
@@ -184,7 +188,13 @@ fun AdaptiveShell(
                     }
                 }
             },
-        ) { withStatus(Modifier.fillMaxSize()) }
+        ) {
+            withStatus(
+                Modifier.fillMaxSize()
+                    .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.statusBars)
+                    .navigationBarsPadding(),
+            )
+        }
 
         WindowLayout.TV -> TvShell(current, pick, withStatus)
     }
@@ -290,7 +300,7 @@ private fun FloatingShell(
             ) {
                 content(Modifier.fillMaxSize())
                 IndexingPill(indexing, onIndexing, Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
-                    .padding(bottom = 8.dp + if (showBar) FloatingBarClearance else 0.dp))
+                    .padding(bottom = 8.dp + if (showBar) FloatingBarClearance + navInset else 0.dp))
             }
         }
         if (showBar) MainNavigationBar(current, onSelect, Modifier.align(androidx.compose.ui.Alignment.BottomCenter), compactHint = compact)

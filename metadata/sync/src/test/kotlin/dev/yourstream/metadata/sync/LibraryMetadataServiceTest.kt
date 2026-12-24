@@ -271,4 +271,31 @@ class LibraryMetadataServiceTest {
         assertEquals(0, service().processPending().processed)
         assertTrue(provider.calls.isEmpty())
     }
+
+    @Test
+    fun transientDetailFetchFailureSchedulesRetryInsteadOfOrphaningItem() = runTest {
+        provider.add("Vikram", 2022, MetadataType.MOVIE)
+        val id = item("Vikram", 2022)
+        // Search succeeds, then movie detail fetch fails transiently.
+        val failingDetailProvider = object : MetadataProvider by provider {
+            var failDetails = true
+            override suspend fun movie(id: String, language: String?): AppResult<MovieMetadata> =
+                if (failDetails) AppResult.Err(AppError.Network("timeout")) else provider.movie(id, language)
+        }
+        val s = service(failingDetailProvider)
+        val firstRun = s.processPending()
+        assertEquals(1, firstRun.failed)
+        assertEquals(0, firstRun.accepted)
+        val failedMatch = dao.match(id)!!
+        assertEquals("FAILED", failedMatch.status)
+        assertNotNull(failedMatch.nextAttemptAt, "retry must be scheduled")
+        assertNull(dao.itemMetadata(id))
+
+        failingDetailProvider.failDetails = false
+        clock.now += 16 * 60_000
+        val secondRun = s.processPending()
+        assertEquals(1, secondRun.accepted)
+        assertEquals("ACCEPTED", dao.match(id)!!.status)
+        assertNotNull(dao.itemMetadata(id))
+    }
 }

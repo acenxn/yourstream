@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
@@ -81,7 +82,7 @@ class EpisodesViewModel @Inject constructor(
         EpisodesUiState(s, sel ?: tabs.firstOrNull()?.seasonId, next)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), EpisodesUiState())
 
-    val items: Flow<PagingData<EpisodeItem>> = state.map { it.selectedSeasonId }.filterNotNull()
+    val items: Flow<PagingData<EpisodeItem>> = state.map { it.selectedSeasonId }.filterNotNull().distinctUntilChanged()
         .flatMapLatest { seasonId -> episodes.episodes(route.seriesId, seasonId) }
         .map { page -> page.map(::item) }
         .cachedIn(viewModelScope)

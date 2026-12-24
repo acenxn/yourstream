@@ -226,5 +226,27 @@ class LargeChannelIndexingTest {
         assertEquals(listOf(2_700L, 2_025L, 1_350L, 675L).map { it * unit }, tdlib.map { it.newestMessageId })
         assertTrue(tdlib.all { it.backfillFromMessageId % unit == 0L && (it.segmentLowerBound ?: 0) % unit == 0L })
         assertEquals(tdlib.map { it.newestMessageId + unit }, tdlib.map { it.backfillFromMessageId })
+        // Off-grid TDLib ids (non-zero low bits) still align onto the 2^20 grid instead of unit = 1.
+        val offGridFrom = 2_700 * unit + 512
+        val offGrid = e.split(big.copy(newestMessageId = 3_000 * unit, backfillFromMessageId = offGridFrom))
+        assertEquals(4, offGrid.size)
+        assertTrue(offGrid.all { it.backfillFromMessageId % unit == 0L && (it.segmentLowerBound ?: 0) % unit == 0L })
+        assertTrue(offGrid.first().backfillFromMessageId > offGridFrom)
+    }
+
+    @Test
+    fun floodCooldownPausesAllConcurrentCoroutines() = runTest {
+        var nowNanos = 0L
+        val gate = RequestGate(max = 4, recoverAfter = 3, nanoTime = { nowNanos })
+        gate.onFlood(retryAfterSeconds = 5)
+        val startedAt = testScheduler.currentTime
+        val times = coroutineScope {
+            (1..3).map {
+                async {
+                    gate.withPermit { testScheduler.currentTime - startedAt }
+                }
+            }.awaitAll()
+        }
+        assertTrue(times.all { it >= 5_000L }, "all coroutines must wait out the 5s flood cooldown: $times")
     }
 }

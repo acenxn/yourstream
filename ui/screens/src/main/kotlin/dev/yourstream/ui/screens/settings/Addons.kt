@@ -63,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
+import kotlinx.coroutines.flow.update
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -179,11 +180,11 @@ class AddonsViewModel @Inject constructor(private val store: CatalogAddons) : Vi
     fun onAction(action: AddonsAction) {
         when (action) {
             is AddonsAction.Add -> viewModelScope.launch {
-                ui.value = ui.value.copy(adding = true, error = null, added = null)
-                ui.value = when (val r = store.add(action.link, action.source)) {
-                    is AppResult.Ok -> AddonsUiState(added = r.value.name)
+                ui.update { it.copy(adding = true, error = null, added = null) }
+                when (val r = store.add(action.link, action.source)) {
+                    is AppResult.Ok -> ui.update { it.copy(adding = false, added = r.value.name, error = null) }
                     // A Nuvio plugin-repository link gets a short explanation here, like any other error.
-                    is AppResult.Err -> AddonsUiState(error = r.error.message)
+                    is AppResult.Err -> ui.update { it.copy(adding = false, error = r.error.message, added = null) }
                 }
                 refreshStatus()
             }
@@ -200,30 +201,53 @@ class AddonsViewModel @Inject constructor(private val store: CatalogAddons) : Vi
      * "Refreshing" until its add-on answers; the page then says how many answered.
      */
     private fun refreshAll() {
-        if (ui.value.refreshing) return
+        var started = false
+        ui.update {
+            if (it.refreshing) it
+            else {
+                started = true
+                it.copy(refreshing = true, refreshed = null, error = null, added = null)
+            }
+        }
+        if (!started) return
         val list = store.addons.value
-        ui.value = ui.value.copy(refreshing = true, refreshed = null, error = null, added = null)
-        status.value = status.value - list.map { it.id }.toSet()
+        val ids = list.map { it.id }.toSet()
+        status.update { it - ids }
         viewModelScope.launch {
             val answered = list.map { a ->
                 async {
-                    val info = runCatching { store.refresh(a.id) }.getOrNull()
-                    status.value = status.value + (a.id to row(a, info))
+                    val info = runCatching { store.refresh(a.id) }.getOrElse { e ->
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        null
+                    }
+                    status.update { it + (a.id to row(a, info)) }
                     info != null
                 }
             }.awaitAll().count { it }
-            ui.value = ui.value.copy(refreshing = false, refreshed = RefreshResult(answered, list.size))
+            ui.update { it.copy(refreshing = false, refreshed = RefreshResult(answered, list.size)) }
         }
     }
 
     private fun refreshOne(id: String) {
         val a = store.addons.value.firstOrNull { it.id == id } ?: return
-        if (status.value[id]?.refreshing == true) return
-        status.value = status.value + (id to (status.value[id] ?: AddonRow(a)).copy(refreshing = true))
+        var started = false
+        status.update { map ->
+            if (map[id]?.refreshing == true) map
+            else {
+                started = true
+                map + (id to (map[id] ?: AddonRow(a)).copy(refreshing = true))
+            }
+        }
+        if (!started) return
         viewModelScope.launch {
-            val info = runCatching { store.refresh(id) }.getOrNull()
+            val info = runCatching { store.refresh(id) }.getOrElse { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                null
+            }
             // Not reachable now: keep what the card showed before, marked unavailable.
-            status.value = status.value + (id to (info?.let { row(a, it) } ?: (status.value[id] ?: AddonRow(a)).copy(reachable = false, refreshing = false)))
+            status.update { map ->
+                map + (id to (info?.let { row(a, it) } ?: (map[id] ?: AddonRow(a)).copy(reachable = false, refreshing = false)))
+            }
         }
     }
 
@@ -235,8 +259,11 @@ class AddonsViewModel @Inject constructor(private val store: CatalogAddons) : Vi
     private fun refreshStatus() = viewModelScope.launch {
         store.addons.value.filter { status.value[it.id]?.reachable != true }.forEach { a ->
             launch {
-                val info = runCatching { store.describe(a.id) }.getOrNull()
-                status.value = status.value + (a.id to row(a, info))
+                val info = runCatching { store.describe(a.id) }.getOrElse { e ->
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    null
+                }
+                status.update { it + (a.id to row(a, info)) }
             }
         }
     }

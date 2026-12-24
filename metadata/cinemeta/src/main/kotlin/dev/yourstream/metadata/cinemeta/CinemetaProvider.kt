@@ -107,7 +107,13 @@ class CinemetaProvider(
             }
         }
         // Cinemeta search ignores years; filter loosely so title+year queries stay precise.
-        val filtered = query.year?.let { y -> all.filter { it.year == null || kotlin.math.abs(it.year!! - y) <= 1 } } ?: all
+        // Multi-season series started in an earlier year than later episodes, so allow candidate.year <= query.year + 1.
+        val filtered = query.year?.let { y ->
+            all.filter { c ->
+                val cy = c.year ?: return@filter true
+                if (c.ref.type == MetadataType.SERIES) cy <= y + 1 else kotlin.math.abs(cy - y) <= 1
+            }
+        } ?: all
         return AppResult.Ok(filtered)
     }
 
@@ -124,7 +130,7 @@ class CinemetaProvider(
             ref = MetadataRef(ID, MetadataType.MOVIE, m.id, m.id.takeIf { it.startsWith("tt") }),
             title = m.name, overview = m.description, posterUrl = m.poster, backdropUrl = m.background,
             genres = (m.genres + m.genre).distinct(), releaseDate = m.released?.take(10), year = year(m),
-            runtimeMinutes = m.runtime?.filter(Char::isDigit)?.toIntOrNull(), rating = m.imdbRating?.toDoubleOrNull(),
+            runtimeMinutes = parseRuntimeMinutes(m.runtime), rating = m.imdbRating?.toDoubleOrNull(),
             cast = m.cast.mapIndexed { i, name -> CastMember(name, order = i) }, directors = m.director,
         )
     }
@@ -166,9 +172,24 @@ class CinemetaProvider(
     private fun typePath(type: MetadataType) = if (type == MetadataType.MOVIE) "movie" else "series"
 
     private fun year(m: CinemetaMeta): Int? =
-        (m.year ?: m.releaseInfo ?: m.released)?.take(4)?.toIntOrNull()
+        listOfNotNull(m.year, m.releaseInfo, m.released)
+            .firstNotNullOfOrNull { YEAR_REGEX.find(it)?.value?.toIntOrNull() }
 
     companion object {
         val ID = ProviderId("cinemeta")
+        private val YEAR_REGEX = Regex("(19|20)\\d{2}")
+        private val HOURS_MINUTES_REGEX = Regex("(\\d+)\\s*(?:h|hr|hrs|hour|hours)\\b(?:\\s*(\\d+)\\s*(?:m|min|mins|minute|minutes)?\\b)?")
+        private val FIRST_NUMBER_REGEX = Regex("(\\d+)")
+
+        /** Parses runtimes like `"1 h 45 min"` → 105, `"2h 30m"` → 150, `"45-60 min"` → 45, `"120 min"` → 120. */
+        internal fun parseRuntimeMinutes(runtime: String?): Int? {
+            val raw = runtime?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
+            HOURS_MINUTES_REGEX.find(raw)?.let { m ->
+                val hours = m.groupValues[1].toIntOrNull() ?: return null
+                val mins = m.groupValues[2].toIntOrNull() ?: 0
+                return (hours * 60 + mins).takeIf { it > 0 }
+            }
+            return FIRST_NUMBER_REGEX.find(raw)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 }
+        }
     }
 }

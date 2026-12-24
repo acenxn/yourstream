@@ -63,4 +63,21 @@ class SecureDnsTest {
         SecureDns.always = true
         assertEquals(real, resolver(Dns { sinkhole }).lookup("example.test-h"))
     }
+
+    @Test
+    fun localNamesAlwaysUseSystemDnsEvenWhenAlwaysIsTrue() {
+        val local = listOf(InetAddress.getByName("192.168.1.20"))
+        SecureDns.always = true
+        assertEquals(local, resolver(Dns { local }).lookup("localhost"))
+        assertEquals(local, resolver(Dns { local }).lookup("nas.local"))
+        assertEquals(local, resolver(Dns { local }).lookup("box.lan"))
+        assertTrue(secureCalls.isEmpty(), "local hostnames must never be sent to DoH")
+    }
+
+    @Test
+    fun expiredSecuredHostsArePruned() {
+        SecureDns.useSecure("expired.test-i", now = 1_000L)
+        assertTrue("expired.test-i" in SecureDns.securedHosts(now = 2_000L))
+        assertTrue("expired.test-i" !in SecureDns.securedHosts(now = 1_000L + 31 * 60_000L))
+    }
 }

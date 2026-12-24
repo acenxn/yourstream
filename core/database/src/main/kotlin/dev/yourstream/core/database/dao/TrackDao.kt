@@ -47,8 +47,11 @@ interface TrackDao {
     )
     fun subtitlesFor(itemId: Long, episodeId: Long?, mediaId: Long?): Flow<List<SubtitleTrackEntity>>
 
-    @Query("SELECT media_id FROM subtitle_track WHERE item_id IS NULL AND media_id IS NOT NULL LIMIT :limit")
+    @Query("SELECT media_id FROM subtitle_track WHERE item_id IS NULL AND media_id IS NOT NULL ORDER BY media_id LIMIT :limit")
     suspend fun unattachedSubtitleFiles(limit: Int): List<Long>
+
+    @Query("SELECT media_id FROM subtitle_track WHERE item_id IS NULL AND media_id IS NOT NULL AND media_id > :afterMediaId ORDER BY media_id LIMIT :limit")
+    suspend fun unattachedSubtitleFilesAfter(afterMediaId: Long, limit: Int): List<Long>
 
     @Query("UPDATE subtitle_track SET item_id = :target WHERE item_id = :source")
     suspend fun moveSubtitles(source: Long, target: Long)

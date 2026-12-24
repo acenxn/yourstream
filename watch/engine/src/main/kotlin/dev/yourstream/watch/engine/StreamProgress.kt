@@ -4,6 +4,7 @@ import dev.yourstream.core.common.Clock
 import dev.yourstream.core.database.YourStreamDatabase
 import dev.yourstream.core.database.entity.StreamProgressEntity
 import dev.yourstream.library.data.CompletionPolicy
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -16,6 +17,7 @@ import javax.inject.Singleton
 @Singleton
 class StreamProgressStore @Inject constructor(private val db: YourStreamDatabase, private val clock: Clock) {
     private val dao get() = db.streamProgressDao()
+    @Volatile private var lastSavedKey: String? = null
 
     /** Where to start [key]: the saved position, or null to start from the beginning. */
     suspend fun resumeAt(key: String): Long? =
@@ -24,7 +26,10 @@ class StreamProgressStore @Inject constructor(private val db: YourStreamDatabase
     suspend fun save(key: String, title: String, subtitle: String?, positionMs: Long, durationMs: Long) {
         if (positionMs < 0) return
         dao.upsert(StreamProgressEntity(key, title, subtitle, positionMs, durationMs, CompletionPolicy.isComplete(positionMs, durationMs), clock.nowMillis()))
-        dao.trim(KEEP)
+        if (key != lastSavedKey) {
+            lastSavedKey = key
+            dao.trim(KEEP)
+        }
     }
 
     /** "Start over": forget the position. */
@@ -38,8 +43,8 @@ class StreamProgressStore @Inject constructor(private val db: YourStreamDatabase
          * else the add-on's own id; with season and episode for series (pure; tested).
          */
         fun keyOf(type: String, id: String, imdb: String?, season: Int?, episode: Int?): String {
-            val base = "${type.lowercase()}:${imdb ?: id}"
-            return if (season != null || episode != null) "%s:S%02dE%02d".format(base, season ?: 0, episode ?: 0) else base
+            val base = "${type.lowercase(Locale.ROOT)}:${imdb?.takeIf { it.isNotBlank() } ?: id}"
+            return if (season != null || episode != null) "%s:S%02dE%02d".format(Locale.ROOT, base, season ?: 0, episode ?: 0) else base
         }
     }
 }

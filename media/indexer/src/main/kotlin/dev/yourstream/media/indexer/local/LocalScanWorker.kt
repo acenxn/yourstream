@@ -7,6 +7,7 @@ import androidx.work.WorkerParameters
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import dev.yourstream.media.api.model.IndexRunResult.Outcome
+import dev.yourstream.media.api.model.IndexState
 import dev.yourstream.media.indexer.store.IndexStore
 import dev.yourstream.media.indexer.work.IndexChatWorker
 import dev.yourstream.telegram.api.TelegramAuthManager
@@ -38,7 +39,10 @@ class LocalScanWorker @AssistedInject constructor(
         if (chat != null && (chat.paused || !chat.enabled)) return Result.success()
 
         val state = withTimeoutOrNull(30.seconds) { auth.state.first { it != AuthState.Unknown && it != AuthState.WaitParameters } }
-        if (state != AuthState.Ready) return Result.success()
+        if (state != AuthState.Ready) {
+            if (chat != null) store.setState(id, IndexState.IDLE)
+            return Result.success()
+        }
 
         return when (scanner.scan(source).outcome) {
             Outcome.COMPLETED -> Result.success()

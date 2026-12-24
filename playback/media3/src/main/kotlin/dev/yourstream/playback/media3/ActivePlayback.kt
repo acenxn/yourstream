@@ -8,6 +8,7 @@ import androidx.media3.common.util.UnstableApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -34,7 +35,7 @@ class ActivePlayback @Inject constructor() {
 
     /** [player] is about to be released. Another player registered since is left alone. */
     fun detach(player: Player) {
-        _current.compareAndSet(_current.value?.takeIf { it.player === player } ?: return, null)
+        _current.update { if (it?.player === player) null else it }
     }
 }
 

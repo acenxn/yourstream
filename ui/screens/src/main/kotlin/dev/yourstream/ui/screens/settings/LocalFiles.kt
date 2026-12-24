@@ -126,8 +126,8 @@ fun LocalFilesRoute(onBack: () -> Unit, vm: LocalFilesViewModel = hiltViewModel(
     }
     LocalFilesScreen(
         state, onBack = onBack,
-        onAddFolder = { pickFolder.launch(null) },
-        onAddDeviceVideos = { askVideos.launch(videoPermissions()) },
+        onAddFolder = { runCatching { pickFolder.launch(null) } },
+        onAddDeviceVideos = { runCatching { askVideos.launch(videoPermissions()) } },
         onAction = vm::onAction,
     )
 }

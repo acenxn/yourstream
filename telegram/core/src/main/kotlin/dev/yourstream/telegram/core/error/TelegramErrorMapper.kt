@@ -37,8 +37,12 @@ object TelegramErrorMapper {
 
     fun map(code: Int, message: String): AppError {
         val text = message.trim()
-        RETRY_AFTER.find(text)?.let { return AppError.RateLimited(it.groupValues[1].toInt()) }
-        FLOOD_WAIT.find(text)?.let { return AppError.RateLimited(it.groupValues[1].toInt()) }
+        RETRY_AFTER.find(text)?.let {
+            return AppError.RateLimited(it.groupValues[1].toIntOrNull() ?: Int.MAX_VALUE)
+        }
+        FLOOD_WAIT.find(text)?.let {
+            return AppError.RateLimited(it.groupValues[1].toIntOrNull() ?: Int.MAX_VALUE)
+        }
         if (code == 429) return AppError.RateLimited(retryAfterSeconds = 0)
 
         FRIENDLY[text]?.let { friendly ->

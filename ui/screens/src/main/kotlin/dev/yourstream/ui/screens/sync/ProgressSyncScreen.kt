@@ -137,8 +137,13 @@ fun ProgressSyncScreen(state: SyncUiState, onAction: (SyncAction) -> Unit, onBac
         onDismissRequest = { confirmOff = false },
         title = { Text(stringResource(R.string.sync_off_title)) },
         text = { Text(stringResource(R.string.sync_off_message)) },
-        confirmButton = { TextButton(onClick = { confirmOff = false; onAction(SyncAction.TurnOff(deleteShared = true)) }, modifier = Modifier.testTag("sync-off-delete")) { Text(stringResource(R.string.sync_off_delete)) } },
-        dismissButton = { TextButton(onClick = { confirmOff = false; onAction(SyncAction.TurnOff(deleteShared = false)) }, modifier = Modifier.testTag("sync-off-keep")) { Text(stringResource(R.string.sync_off_keep)) } },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = { confirmOff = false; onAction(SyncAction.TurnOff(deleteShared = false)) }, modifier = Modifier.testTag("sync-off-keep")) { Text(stringResource(R.string.sync_off_keep)) }
+                TextButton(onClick = { confirmOff = false; onAction(SyncAction.TurnOff(deleteShared = true)) }, modifier = Modifier.testTag("sync-off-delete")) { Text(stringResource(R.string.sync_off_delete)) }
+            }
+        },
+        dismissButton = { TextButton(onClick = { confirmOff = false }, modifier = Modifier.testTag("sync-off-cancel")) { Text(stringResource(R.string.action_close)) } },
     )
 }
 

@@ -73,9 +73,30 @@ class UpdateViewModel @Inject constructor(private val updates: AppUpdates) : Vie
     private val _dismissed = MutableStateFlow<String?>(null)
     val dismissed: StateFlow<String?> = _dismissed.asStateFlow()
 
-    fun checkOnStart() = viewModelScope.launch { updates.check(quiet = true) }
-    fun check() = viewModelScope.launch { updates.check(quiet = false) }
-    fun install() = viewModelScope.launch { _dismissed.value = null; updates.downloadAndInstall() }
+    private var checkedOnStart = false
+    private var lastAttemptWasInstall = false
+
+    fun checkOnStart() {
+        if (checkedOnStart) return
+        checkedOnStart = true
+        lastAttemptWasInstall = false
+        viewModelScope.launch { updates.check(quiet = true) }
+    }
+
+    fun check() {
+        lastAttemptWasInstall = false
+        viewModelScope.launch { _dismissed.value = null; updates.check(quiet = false) }
+    }
+
+    fun install() {
+        lastAttemptWasInstall = true
+        viewModelScope.launch { _dismissed.value = null; updates.downloadAndInstall() }
+    }
+
+    fun retry() {
+        if (lastAttemptWasInstall) install() else check()
+    }
+
     fun later(version: String) { _dismissed.value = version }
 }
 
@@ -94,11 +115,17 @@ fun UpdatePrompt(vm: UpdateViewModel = hiltViewModel()) {
         else -> null
     }
     if (version == null || version == dismissed) return
-    UpdateDialog(state, vm.installedVersion, onUpdate = vm::install, onLater = { vm.later(version) })
+    UpdateDialog(state, vm.installedVersion, onUpdate = vm::install, onLater = { vm.later(version) }, onRetry = vm::retry)
 }
 
 @Composable
-fun UpdateDialog(state: UpdateState, installed: String, onUpdate: () -> Unit, onLater: () -> Unit) {
+fun UpdateDialog(
+    state: UpdateState,
+    installed: String,
+    onUpdate: () -> Unit,
+    onLater: () -> Unit,
+    onRetry: () -> Unit = onUpdate,
+) {
     val busy = state is UpdateState.Downloading || state is UpdateState.Installing
     AlertDialog(
         onDismissRequest = { if (!busy) onLater() },
@@ -143,7 +170,7 @@ fun UpdateDialog(state: UpdateState, installed: String, onUpdate: () -> Unit, on
             when (state) {
                 is UpdateState.Available -> Button(onClick = onUpdate, modifier = Modifier.testTag("update-now")) { Text(stringResource(R.string.update_now)) }
                 is UpdateState.NeedsPermission -> Button(onClick = onUpdate) { Text(stringResource(R.string.update_allow)) }
-                is UpdateState.Failed -> Button(onClick = onUpdate) { Text(stringResource(R.string.update_retry)) }
+                is UpdateState.Failed -> Button(onClick = onRetry) { Text(stringResource(R.string.update_retry)) }
                 else -> Unit
             }
         },

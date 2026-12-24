@@ -130,7 +130,12 @@ class SearchViewModel @Inject constructor(
                     coroutineScope {
                         // The request reading and the title search run side by side: a title that
                         // looks like a filter ("1917") is still found by name.
-                        val asked = async { runCatching { assistant.ask(q) }.getOrNull() }
+                        val asked = async {
+                            runCatching { assistant.ask(q) }.getOrElse { e ->
+                                if (e is kotlinx.coroutines.CancellationException) throw e
+                                null
+                            }
+                        }
                         val page = search.search(SearchRequest(q, limit = 60))
                         val brain = asked.await()?.takeIf { MediaBrain.isRequest(it.interpretation) }?.let { brainAnswer(it) }
                         val shown = brain?.tiles.orEmpty().mapNotNull { it.itemId }.toSet()
@@ -142,7 +147,10 @@ class SearchViewModel @Inject constructor(
                         else UiState.Content(SearchResults(tiles.firstOrNull()?.takeIf { leads }, if (leads) tiles.drop(1) else tiles, page.total))
                         Out(r, search.suggest(q, 6).filter { it != q.trim().lowercase() }, page.interpretation, brain)
                     }
-                }.getOrElse { Out(UiState.Error(it.toUiError()), emptyList(), emptyList()) },
+                }.getOrElse { e ->
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    Out(UiState.Error(e.toUiError()), emptyList(), emptyList())
+                },
             )
         }
     }
@@ -161,7 +169,11 @@ class SearchViewModel @Inject constructor(
         flow {
             if (q.length < 2) { emit(Addons(q, null, false)); return@flow }
             emit(Addons(q, null, true))
-            emit(Addons(q, runCatching { addonSearch.sections(q) }.getOrElse { dev.yourstream.ui.screens.AddonSections(emptyList(), failed = true) }, false))
+            val sections = runCatching { addonSearch.sections(q) }.getOrElse { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                dev.yourstream.ui.screens.AddonSections(emptyList(), failed = true)
+            }
+            emit(Addons(q, sections, false))
         }
     }.onStart { emit(Addons("", null, false)) }
 
@@ -172,7 +184,12 @@ class SearchViewModel @Inject constructor(
             a.sections.takeIf { fresh && q.isNotBlank() }, (a.loading || !fresh) && q.trim().length >= 2, rec, d)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SearchUiState(query.value, recent = recent.value))
 
-    init { loadDiscover() }
+    init {
+        loadDiscover()
+        viewModelScope.launch {
+            addonSearch.changes().collect { loadDiscover() }
+        }
+    }
 
     fun onAction(action: SearchAction) {
         when (action) {
@@ -201,7 +218,10 @@ class SearchViewModel @Inject constructor(
     private fun loadDiscover() {
         discoverJob?.cancel()
         discoverJob = viewModelScope.launch {
-            val catalogs = runCatching { addonSearch.catalogs() }.getOrDefault(emptyList())
+            val catalogs = runCatching { addonSearch.catalogs() }.getOrElse { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                emptyList()
+            }
             discover.value = DiscoverUiState(catalogs, loadingCatalogs = false)
             if (catalogs.isNotEmpty()) choose(memory.discover())
         }
@@ -221,7 +241,9 @@ class SearchViewModel @Inject constructor(
         discover.value = d.copy(type = type, catalog = catalog, genre = genre, tiles = emptyList(), loading = true, loadingMore = false, nextSkip = null, failed = false)
         discoverJob?.cancel()
         discoverJob = viewModelScope.launch {
-            val page = runCatching { addonSearch.page(catalog, genre, 0) }
+            val page = runCatching { addonSearch.page(catalog, genre, 0) }.onFailure { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+            }
             discover.value = discover.value.copy(tiles = page.getOrNull()?.tiles.orEmpty(), nextSkip = page.getOrNull()?.nextSkip, loading = false, failed = page.isFailure)
         }
     }
@@ -233,7 +255,10 @@ class SearchViewModel @Inject constructor(
         if (d.loading || d.loadingMore) return
         discover.value = d.copy(loadingMore = true)
         discoverJob = viewModelScope.launch {
-            val page = runCatching { addonSearch.page(catalog, d.genre, skip) }.getOrNull()
+            val page = runCatching { addonSearch.page(catalog, d.genre, skip) }.getOrElse { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                null
+            }
             val now = discover.value
             val seen = now.tiles.map { it.card.key }.toSet()
             discover.value = now.copy(tiles = now.tiles + page?.tiles.orEmpty().filter { it.card.key !in seen }, nextSkip = page?.nextSkip, loadingMore = false)

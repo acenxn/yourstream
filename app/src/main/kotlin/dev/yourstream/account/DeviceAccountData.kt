@@ -11,12 +11,19 @@ import dagger.hilt.components.SingletonComponent
 import dev.yourstream.core.common.Logger
 import dev.yourstream.core.database.AccountData
 import dev.yourstream.core.database.OpenedDatabase
+import dev.yourstream.di.TelegramThumbnails
 import dev.yourstream.media.indexer.work.IndexScheduler
 import dev.yourstream.playback.media3.WebStreams
 import dev.yourstream.playback.torrent.TorrentEngine
 import dev.yourstream.robust.AppDiagnostics
+import dev.yourstream.search.engine.LibrarySearchEngine
+import dev.yourstream.search.engine.SearchIndexer
 import dev.yourstream.sync.ProgressSync
+import dev.yourstream.ui.screens.ArtworkLookup
+import dev.yourstream.ui.screens.home.HomeSources
+import dev.yourstream.ui.screens.search.SearchMemory
 import dev.yourstream.ui.screens.settings.AccountDataStore
+import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -39,6 +46,12 @@ class DeviceAccountData @Inject constructor(
     private val webStreams: dagger.Lazy<WebStreams>,
     private val torrents: dagger.Lazy<TorrentEngine>,
     private val progressSync: dagger.Lazy<ProgressSync>,
+    private val thumbnails: dagger.Lazy<TelegramThumbnails>,
+    private val searchEngine: dagger.Lazy<LibrarySearchEngine>,
+    private val searchIndexer: dagger.Lazy<SearchIndexer>,
+    private val artworkLookup: dagger.Lazy<ArtworkLookup>,
+    private val searchMemory: dagger.Lazy<SearchMemory>,
+    private val homeSources: dagger.Lazy<HomeSources>,
     private val logger: Logger,
 ) : AccountDataStore {
     private val prefs = context.getSharedPreferences("account_session", Context.MODE_PRIVATE)
@@ -50,11 +63,20 @@ class DeviceAccountData @Inject constructor(
     override suspend fun hasAccountData(): Boolean = AccountData.hasAccountData(database.get().db)
 
     override suspend fun wipe() {
-        // Stop indexing first, so nothing writes the old account's rows back.
+        // Stop indexing and metadata sync first, so nothing writes the old account's rows back.
         step("indexing work") { WorkManager.getInstance(context).cancelAllWorkByTag(IndexScheduler.TAG) }
+        step("metadata sync work") { WorkManager.getInstance(context).cancelUniqueWork("metadata-sync") }
         step("database") { AccountData.wipe(database.get().db) }
+        step("search index") {
+            searchEngine.get().clear()
+            searchIndexer.get().clear()
+            searchMemory.get().clear()
+        }
         step("progress sync") { progressSync.get().disable(deleteShared = false) }
         step("images") {
+            thumbnails.get().clear()
+            artworkLookup.get().clear()
+            homeSources.get().clear()
             coil3.SingletonImageLoader.get(context).let { it.memoryCache?.clear(); it.diskCache?.clear() }
         }
         step("web stream cache") { webStreams.get().clearCache() }
@@ -64,6 +86,7 @@ class DeviceAccountData @Inject constructor(
         step("logs") {
             val d = AppDiagnostics.get(context)
             d.log.clear(); d.events.clear(); d.crashes.clear(); d.playbackSession.clear()
+            File(context.cacheDir, "tdlib/tdlib.log").delete()
         }
     }
 

@@ -67,12 +67,38 @@ class AssistantInterpreter(
         return merge(base, answer)
     }
 
-    /** Extracts and decodes the first JSON object in [raw] (models like to wrap it in prose). */
+    /** Extracts and decodes the first balanced JSON object in [raw] (models like to wrap it in prose). */
     fun parseAnswer(raw: String): ModelAnswer? {
+        val slice = extractFirstJsonObject(raw) ?: return null
+        return runCatching { json.decodeFromString(ModelAnswer.serializer(), slice) }.getOrNull()
+    }
+
+    private fun extractFirstJsonObject(raw: String): String? {
         val start = raw.indexOf('{')
-        val end = raw.lastIndexOf('}')
-        if (start < 0 || end <= start) return null
-        return runCatching { json.decodeFromString(ModelAnswer.serializer(), raw.substring(start, end + 1)) }.getOrNull()
+        if (start < 0) return null
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (i in start until raw.length) {
+            val ch = raw[i]
+            if (inString) {
+                when {
+                    escaped -> escaped = false
+                    ch == '\\' -> escaped = true
+                    ch == '"' -> inString = false
+                }
+            } else {
+                when (ch) {
+                    '"' -> inString = true
+                    '{' -> depth++
+                    '}' -> {
+                        depth--
+                        if (depth == 0) return raw.substring(start, i + 1)
+                    }
+                }
+            }
+        }
+        return null
     }
 
     fun merge(base: Interpretation, a: ModelAnswer): Interpretation {
@@ -90,9 +116,17 @@ class AssistantInterpreter(
         val modelTitle = a.title?.trim()?.lowercase()?.ifEmpty { null }
         fun year(y: Int?) = y?.takeIf { it in 1880..2100 }
         fun small(n: Int?, max: Int) = n?.takeIf { it in 1..max }
+        val modelSuppliedFilters = kind != null || languages.isNotEmpty() || genres.isNotEmpty() ||
+            watch != WatchState.ANY || year(a.yearFrom) != null || year(a.yearTo) != null ||
+            intent == Intent.RECOMMEND
+        val mergedTitle = when {
+            modelTitle != null && base.confidence <= TITLE_GUESS -> modelTitle
+            e.title != null && (base.confidence > TITLE_GUESS || !modelSuppliedFilters) -> e.title
+            else -> modelTitle
+        }
         val merged = e.copy(
-            // Leftover words are only a guess at a title when nothing else was recognised: the model may correct it.
-            title = if (base.confidence <= TITLE_GUESS) modelTitle else e.title ?: modelTitle,
+            // Leftover words are only a guess at a title when nothing else was recognised: the model may replace or clear them when it recognises filters.
+            title = mergedTitle,
             kinds = e.kinds.ifEmpty { setOfNotNull(kind) },
             languages = e.languages.ifEmpty { languages },
             genres = e.genres.ifEmpty { genres },

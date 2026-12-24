@@ -51,8 +51,8 @@ import kotlinx.serialization.Serializable
 ) : Route
 /** Plays an add-on stream (HTTP file, HLS or DASH). [headers]: JSON object of request headers. */
 @Serializable data class StreamPlayerRoute(
-    val url: String,
-    val title: String,
+    val url: String = "",
+    val title: String = "",
     val subtitle: String? = null,
     val headers: String = "{}",
     /** Torrent streams ([url] is then empty): the info hash, the file to play (-1: largest video), extra trackers (one per line). */

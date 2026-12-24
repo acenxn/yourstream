@@ -105,8 +105,20 @@ fun SearchScreen(state: SearchUiState, onAction: (SearchAction) -> Unit, onOpen:
     val keyboard = LocalSoftwareKeyboardController.current
     val list = rememberLazyListState()
     val blank = state.query.isBlank()
+    val tv = dev.yourstream.ui.core.LocalWindowLayout.current.isTv
     val discovering by remember(blank) { derivedStateOf { blank && list.firstVisibleItemIndex > 0 } }
-    var focused by remember { mutableStateOf(false) }
+    var fieldFocused by remember { mutableStateOf(false) }
+    var focusedRecent by remember { mutableStateOf<String?>(null) }
+    var showRecent by remember { mutableStateOf(false) }
+    LaunchedEffect(fieldFocused, focusedRecent) {
+        if (fieldFocused || focusedRecent != null) {
+            showRecent = true
+        } else {
+            // Defer hiding by one frame so D-pad Down from SearchField lands on a recent row before it disappears.
+            androidx.compose.runtime.withFrameNanos { }
+            if (!fieldFocused && focusedRecent == null) showRecent = false
+        }
+    }
     // Opening a result means the search was meant: it joins the recent searches.
     val open: (OpenTarget) -> Unit = { if (!blank) onAction(SearchAction.Submit); onOpen(it) }
     ScreenScaffold(stringResource(if (discovering) R.string.search_discover else R.string.nav_search)) {
@@ -118,10 +130,17 @@ fun SearchScreen(state: SearchUiState, onAction: (SearchAction) -> Unit, onOpen:
                 contentPadding = PaddingValues(bottom = LocalBottomClearance.current + 16.dp),
             ) {
                 item(key = "field") {
-                    SearchField(state.query, onAction, Modifier.onFocusChanged { focused = it.isFocused }) { keyboard?.hide(); onAction(SearchAction.Submit) }
+                    SearchField(state.query, onAction, Modifier.onFocusChanged {
+                        fieldFocused = it.hasFocus
+                        if (it.hasFocus) showRecent = true
+                    }) { keyboard?.hide(); onAction(SearchAction.Submit) }
                 }
                 if (blank) {
-                    if (focused && state.recent.isNotEmpty()) recent(state.recent, onAction)
+                    if ((tv || showRecent) && state.recent.isNotEmpty()) {
+                        recent(state.recent, onAction) { key, hasFocus ->
+                            if (hasFocus) focusedRecent = key else if (focusedRecent == key) focusedRecent = null
+                        }
+                    }
                     discover(state.discover, columns, onAction, open)
                 } else {
                     results(state, onAction, open)
@@ -144,7 +163,7 @@ private fun SearchField(query: String, onAction: (SearchAction) -> Unit, modifie
         singleLine = true,
         shape = shape,
         trailingIcon = {
-            if (query.isNotEmpty()) IconButton(onClick = { onAction(SearchAction.Clear) }, modifier = Modifier.testTag("search-clear")) {
+            if (query.isNotEmpty()) IconButton(onClick = { onAction(SearchAction.Clear) }, modifier = Modifier.focusHighlight().testTag("search-clear")) {
                 Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.search_clear))
             }
         },
@@ -159,7 +178,7 @@ private fun SearchField(query: String, onAction: (SearchAction) -> Unit, modifie
     )
 }
 
-private fun LazyListScope.recent(recent: List<String>, onAction: (SearchAction) -> Unit) {
+private fun LazyListScope.recent(recent: List<String>, onAction: (SearchAction) -> Unit, onRowFocus: (String, Boolean) -> Unit) {
     item(key = "recent-title") {
         Text(stringResource(R.string.search_recent), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(horizontal = LocalDimens.current.gutter, vertical = 4.dp).semantics { heading() })
@@ -167,12 +186,14 @@ private fun LazyListScope.recent(recent: List<String>, onAction: (SearchAction) 
     recent.forEach { q ->
         item(key = "recent:$q") {
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onAction(SearchAction.PickRecent(q)) }.focusHighlight()
+                Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .onFocusChanged { onRowFocus(q, it.hasFocus) }
+                    .clickable { onAction(SearchAction.PickRecent(q)) }.focusHighlight()
                     .padding(start = LocalDimens.current.gutter, end = LocalDimens.current.gutter - 12.dp).testTag("recent:$q"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(q, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                IconButton(onClick = { onAction(SearchAction.RemoveRecent(q)) }, modifier = Modifier.testTag("recent-remove:$q")) {
+                IconButton(onClick = { onAction(SearchAction.RemoveRecent(q)) }, modifier = Modifier.focusHighlight().testTag("recent-remove:$q")) {
                     Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.search_remove_recent))
                 }
             }

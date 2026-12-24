@@ -58,7 +58,12 @@ data class ProviderAvailability(
 
 /** Where to continue a discover listing. */
 sealed interface DiscoverCursor {
-    data class Provider(val provider: CatalogProviderId, val catalogId: String, val skip: Int) : DiscoverCursor
+    data class Provider(
+        val provider: CatalogProviderId,
+        val catalogId: String,
+        val skip: Int,
+        val type: CatalogType? = null,
+    ) : DiscoverCursor
     data class Local(val skip: Int) : DiscoverCursor
 }
 
@@ -117,6 +122,7 @@ class CatalogManager(
     private val infos = ConcurrentHashMap<CatalogProviderId, CatalogProviderInfo>()
     private val states = ConcurrentHashMap<CatalogProviderId, ProviderAvailability>()
     private val byId = providers.associateBy { it.id }
+    private val lastPurgeAt = java.util.concurrent.atomic.AtomicLong(0L)
 
     // ------------------------------------------------------------------ availability
 
@@ -125,6 +131,7 @@ class CatalogManager(
      * check fails but which has a cached manifest stays usable as STALE.
      */
     suspend fun refreshAvailability(force: Boolean = false): List<ProviderAvailability> {
+        maybePurgeCache()
         for (p in providers) checkProvider(p, force)
         return availability()
     }
@@ -143,9 +150,10 @@ class CatalogManager(
                 if (infos[p.id] == null) record(p, info, AvailabilityState.AVAILABLE, cached.fetchedAt, null)
                 return info
             }
+            cache.remove(p.id.value, MANIFEST)
         }
         if (!health.canCall(p.id.value)) return infos[p.id] ?: decode(cached?.payload, CatalogProviderInfo.serializer())
-        return when (val r = dev.yourstream.core.common.guarded("${p.id} manifest") { p.describe() }) {
+        return when (val r = dev.yourstream.core.common.guarded("${safeId(p.id)} manifest") { p.describe() }) {
             is AppResult.Ok -> {
                 health.onSuccess(p.id.value)
                 cache.put(p.id.value, MANIFEST, CatalogCacheEntry(json.encodeToString(CatalogProviderInfo.serializer(), r.value), now, now + policy.manifestTtlMillis))
@@ -157,7 +165,7 @@ class CatalogManager(
                 val stale = decode(cached?.payload, CatalogProviderInfo.serializer())
                 if (stale != null) record(p, stale, AvailabilityState.STALE, now, r.error.message)
                 else states[p.id] = ProviderAvailability(p.id, p.displayName, p.attribution, AvailabilityState.UNAVAILABLE, 0, emptyList(), null, now, r.error.message)
-                logger.w(TAG, "${p.id} unavailable: ${r.error.message}")
+                logger.w(TAG, "${safeId(p.id)} unavailable: ${r.error.message}")
                 stale
             }
         }
@@ -197,7 +205,7 @@ class CatalogManager(
 
     /** One page of [catalog]; [genre] narrows it when the catalog offers genres (Search → Discover). */
     suspend fun page(catalog: CatalogDescriptor, skip: Int = 0, genre: String? = null): AppResult<Sourced<CatalogPage>> {
-        val p = byId[catalog.provider] ?: return AppResult.Err(AppError.NotFound("provider ${catalog.provider}"))
+        val p = byId[catalog.provider] ?: return AppResult.Err(AppError.NotFound("provider ${safeId(catalog.provider)}"))
         val key = "page:${catalog.type}:${catalog.id}:$skip" + (genre?.let { ":genre=$it" } ?: "")
         return cached(p, key, policy.pageTtlMillis, CatalogPage.serializer()) { p.page(catalog, skip, genre) }.also { r ->
             if (r is AppResult.Ok) r.value.value.items.forEach { item ->
@@ -211,11 +219,13 @@ class CatalogManager(
         when (val cursor = request.cursor) {
             is DiscoverCursor.Local -> return localDiscover(request, cursor.skip, skipped)
             is DiscoverCursor.Provider -> {
-                val catalog = catalogs().firstOrNull { it.provider == cursor.provider && it.id == cursor.catalogId }
+                val catalog = catalogs().firstOrNull {
+                    it.provider == cursor.provider && it.id == cursor.catalogId && (cursor.type == null || it.type == cursor.type)
+                }
                 if (catalog != null) {
                     when (val r = page(catalog, cursor.skip)) {
                         is AppResult.Ok -> return result(catalog, r.value, skipped)
-                        is AppResult.Err -> skipped += "${catalog.provider}/${catalog.id}: ${r.error.message}"
+                        is AppResult.Err -> skipped += "${safeId(catalog.provider)}/${catalog.id}: ${r.error.message}"
                     }
                 }
                 return DiscoverResult(emptyList(), CatalogSource.Fallback, null, null, false, skipped)
@@ -229,8 +239,8 @@ class CatalogManager(
         if (candidates.isEmpty()) skipped += "no provider catalog for language=${request.language} type=${request.type} tag=${request.tag}"
         for (catalog in candidates) {
             when (val r = page(catalog)) {
-                is AppResult.Ok -> if (r.value.value.items.isNotEmpty()) return result(catalog, r.value, skipped) else skipped += "${catalog.provider}/${catalog.id}: empty"
-                is AppResult.Err -> skipped += "${catalog.provider}/${catalog.id}: ${r.error.message}"
+                is AppResult.Ok -> if (r.value.value.items.isNotEmpty()) return result(catalog, r.value, skipped) else skipped += "${safeId(catalog.provider)}/${catalog.id}: empty"
+                is AppResult.Err -> skipped += "${safeId(catalog.provider)}/${catalog.id}: ${r.error.message}"
             }
         }
         return localDiscover(request, 0, skipped)
@@ -240,7 +250,7 @@ class CatalogManager(
         items = page.value.items,
         source = CatalogSource.Provider(catalog.provider),
         catalog = catalog,
-        next = page.value.nextSkip?.let { DiscoverCursor.Provider(catalog.provider, catalog.id, it) },
+        next = page.value.nextSkip?.let { DiscoverCursor.Provider(catalog.provider, catalog.id, it, catalog.type) },
         stale = page.stale,
         skipped = skipped,
     )
@@ -329,7 +339,7 @@ class CatalogManager(
 
     private suspend fun supportsMeta(p: CatalogProvider, id: String): Boolean {
         val i = info(p) ?: return false
-        return i.supportsMeta && i.metaIdPrefixes.any { id.startsWith(it) }
+        return i.supportsMeta && (i.metaIdPrefixes.isEmpty() || i.metaIdPrefixes.any { id.startsWith(it) })
     }
 
     // ------------------------------------------------------------------ library presence
@@ -344,16 +354,31 @@ class CatalogManager(
     suspend fun purgeCache(keepStaleForMillis: Long = 30 * 24 * CatalogCachePolicy.HOUR) =
         cache.purge(clock.nowMillis() - keepStaleForMillis)
 
+    private suspend fun maybePurgeCache() {
+        val now = clock.nowMillis()
+        val prev = lastPurgeAt.get()
+        if (now - prev >= PURGE_INTERVAL_MS && lastPurgeAt.compareAndSet(prev, now)) {
+            runCatching { purgeCache() }
+        }
+    }
+
     // ------------------------------------------------------------------ cache + health
 
     private suspend fun <T> cached(p: CatalogProvider, key: String, ttl: Long, serializer: KSerializer<T>, fetch: suspend () -> AppResult<T>): AppResult<Sourced<T>> {
+        maybePurgeCache()
         val now = clock.nowMillis()
-        val hit = cache.get(p.id.value, key)
-        if (hit != null && hit.isFresh(now)) return fromEntry(p, hit, serializer, stale = false)
-        if (!health.canCall(p.id.value)) {
-            return hit?.let { fromEntry(p, it, serializer, stale = true) } ?: AppResult.Err(AppError.RateLimited(health.waitSeconds(p.id.value)))
+        var hit = cache.get(p.id.value, key)
+        if (hit != null && hit.isFresh(now)) {
+            fromEntryOrNull(p, hit, serializer, stale = false)?.let { return it }
+            logger.w(TAG, "${safeId(p.id)} corrupt cache entry for $key; evicting and refetching")
+            cache.remove(p.id.value, key)
+            hit = null
         }
-        return when (val r = dev.yourstream.core.common.guarded("${p.id} request") { fetch() }) {
+        if (!health.canCall(p.id.value)) {
+            return hit?.let { fromEntryOrNull(p, it, serializer, stale = true) }
+                ?: AppResult.Err(AppError.RateLimited(health.waitSeconds(p.id.value)))
+        }
+        return when (val r = dev.yourstream.core.common.guarded("${safeId(p.id)} request") { fetch() }) {
             is AppResult.Ok -> {
                 health.onSuccess(p.id.value)
                 cache.put(p.id.value, key, CatalogCacheEntry(json.encodeToString(serializer, r.value), now, now + ttl))
@@ -366,26 +391,35 @@ class CatalogManager(
                     return r
                 }
                 if (r.error !is AppError.InvalidState) health.onError(p.id.value, r.error)
-                hit?.let { fromEntry(p, it, serializer, stale = true) }?.takeIf { it is AppResult.Ok }
-                    ?.also { logger.w(TAG, "${p.id} failed (${r.error.message}); serving stale $key") }
+                hit?.let { fromEntryOrNull(p, it, serializer, stale = true) }?.takeIf { it is AppResult.Ok }
+                    ?.also { logger.w(TAG, "${safeId(p.id)} failed (${r.error.message}); serving stale $key") }
                     ?: r
             }
         }
     }
 
-    private fun <T> fromEntry(p: CatalogProvider, e: CatalogCacheEntry, serializer: KSerializer<T>, stale: Boolean): AppResult<Sourced<T>> {
-        val payload = e.payload ?: return AppResult.Err(AppError.NotFound("not found at ${p.id}"))
-        val value = decode(payload, serializer) ?: return AppResult.Err(AppError.Unknown("corrupt cache entry"))
+    private fun <T> fromEntryOrNull(p: CatalogProvider, e: CatalogCacheEntry, serializer: KSerializer<T>, stale: Boolean): AppResult<Sourced<T>>? {
+        val payload = e.payload ?: return AppResult.Err(AppError.NotFound("not found at ${safeId(p.id)}"))
+        val value = decode(payload, serializer) ?: return null
         return AppResult.Ok(Sourced(value, CatalogSource.Provider(p.id), fromCache = true, stale = stale))
     }
 
     private fun <T> decode(payload: String?, serializer: KSerializer<T>): T? =
         payload?.let { runCatching { json.decodeFromString(serializer, it) }.getOrNull() }
 
+    /** Strips secret configuration path/query segments from custom add-on ids before logging. */
+    private fun safeId(id: CatalogProviderId): String {
+        val v = id.value
+        if (!v.startsWith("custom:")) return v
+        val host = v.removePrefix("custom:").substringBefore('/').substringBefore('?')
+        return "custom:$host"
+    }
+
     private companion object {
         const val TAG = "Catalog"
         const val MANIFEST = "manifest"
         const val LOCAL_PAGE = 30
+        const val PURGE_INTERVAL_MS = 24 * CatalogCachePolicy.HOUR
     }
 }
 

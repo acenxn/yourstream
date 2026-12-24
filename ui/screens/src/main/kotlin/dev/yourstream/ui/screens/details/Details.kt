@@ -23,6 +23,7 @@ import dev.yourstream.watch.engine.WatchSummary
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -98,7 +99,7 @@ class DetailsViewModel @Inject constructor(
         viewModelScope.launch {
             var before = emptyMap<Long, Float>()
             downloads.progress.collect { now ->
-                _state.value = _state.value.copy(downloading = now)
+                _state.update { it.copy(downloading = now) }
                 // A download finished (or stopped): the version's "On this device" may have changed.
                 if ((before.keys - now.keys).isNotEmpty()) load(showLoading = false)
                 before = now
@@ -106,31 +107,40 @@ class DetailsViewModel @Inject constructor(
         }
     }
 
+    fun refresh() {
+        load(showLoading = false)
+    }
+
     fun onAction(action: DetailsAction) {
         when (action) {
             DetailsAction.Retry -> load()
             DetailsAction.ToggleFavorite -> {
                 val c = (state.value.content as? UiState.Content)?.value ?: return
-                viewModelScope.launch { media.setFavorite(itemId, !c.isFavorite); load(showLoading = false) }
+                viewModelScope.launch { runCatching { media.setFavorite(itemId, !c.isFavorite) }; load(showLoading = false) }
             }
             DetailsAction.ToggleLibrary -> {
                 val c = (state.value.content as? UiState.Content)?.value ?: return
-                viewModelScope.launch { media.setInLibrary(itemId, !c.inLibrary); load(showLoading = false) }
+                viewModelScope.launch { runCatching { media.setInLibrary(itemId, !c.inLibrary) }; load(showLoading = false) }
             }
-            is DetailsAction.Download -> viewModelScope.launch { downloads.start(PlaybackTarget(itemId), action.mediaId) }
-            is DetailsAction.CancelDownload -> viewModelScope.launch { downloads.cancel(PlaybackTarget(itemId), action.mediaId) }
-            is DetailsAction.RemoveDownload -> viewModelScope.launch { downloads.remove(PlaybackTarget(itemId), action.mediaId); load(showLoading = false) }
+            is DetailsAction.Download -> viewModelScope.launch { runCatching { downloads.start(PlaybackTarget(itemId), action.mediaId) } }
+            is DetailsAction.CancelDownload -> viewModelScope.launch { runCatching { downloads.cancel(PlaybackTarget(itemId), action.mediaId) } }
+            is DetailsAction.RemoveDownload -> viewModelScope.launch { runCatching { downloads.remove(PlaybackTarget(itemId), action.mediaId) }; load(showLoading = false) }
         }
     }
 
     private fun load(showLoading: Boolean = true) = viewModelScope.launch {
-        if (showLoading) _state.value = _state.value.copy(content = UiState.Loading)
-        val loaded: UiState<DetailsContent> = runCatching {
-            val details = media.getItem(itemId) ?: return@runCatching UiState.Error(UiError(ErrorKind.NOT_FOUND, retryable = false))
+        if (showLoading) _state.update { it.copy(content = UiState.Loading) }
+        val loaded: UiState<DetailsContent> = try {
+            val details = media.getItem(itemId) ?: return@launch _state.update {
+                it.copy(content = UiState.Error(UiError(ErrorKind.NOT_FOUND, retryable = false)))
+            }
             UiState.Content(content(details, watch.summary(itemId)))
-        }.getOrElse { UiState.Error(it.toUiError()) }
-        // Read the state only now: download progress may have changed while loading.
-        _state.value = _state.value.copy(content = loaded)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            UiState.Error(t.toUiError())
+        }
+        _state.update { it.copy(content = loaded) }
     }
 
     companion object {

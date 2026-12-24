@@ -137,4 +137,31 @@ class ConfidenceAndRobustnessTest {
         assertEquals(14, m.episode!!.value)
         assertNull(m.extension)
     }
+
+    @Test
+    fun audioCodecDetectorsDoNotCorruptTitlesStartingWithDdOrAac() {
+        val ddlj = parse("DDLJ.1995.1080p.mkv")
+        assertEquals("DDLJ", ddlj.title!!.value)
+        assertEquals(1995, ddlj.year!!.value)
+        assertTrue(ddlj.audio?.codecs.orEmpty().isEmpty())
+
+        val ddReturns = parse("DDReturns.2023.mkv")
+        assertEquals("DDReturns", ddReturns.title!!.value)
+        assertTrue(ddReturns.audio?.codecs.orEmpty().isEmpty())
+
+        val dday = parse("DDay.2013.mkv")
+        assertEquals("DDay", dday.title!!.value)
+        assertTrue(dday.audio?.codecs.orEmpty().isEmpty())
+
+        val aachen = parse("Aachen.mkv")
+        assertEquals("Aachen", aachen.title!!.value)
+        assertTrue(aachen.audio?.codecs.orEmpty().isEmpty())
+
+        // Valid DD/DD+/AAC forms still match.
+        assertEquals(listOf("DD"), parse("Movie.2020.DD5.1.mkv").audio?.codecs)
+        assertEquals(listOf("DD+"), parse("Movie.2020.DDP5.1.mkv").audio?.codecs)
+        assertEquals(listOf("DD+"), parse("Movie.2020.DD+5.1.mkv").audio?.codecs)
+        assertEquals(listOf("AAC"), parse("Movie.2020.AAC2.0.mkv").audio?.codecs)
+        assertEquals(listOf("AAC"), parse("Movie.2020.HE-AAC.mkv").audio?.codecs)
+    }
 }

@@ -147,7 +147,8 @@ class StorageViewModel @Inject constructor(private val storage: DeviceStorage) :
                 is AppResult.Err -> StorageMessage.Failed(area, result.error.message)
             }
             val usage = runCatching { storage.usage() }.getOrNull()
-            _state.update { it.copy(clearing = null, message = message, usage = usage ?: it.usage) }
+            val saved = if (area == StorageArea.TELEGRAM) runCatching { storage.hasSavedDownloads() }.getOrDefault(_state.value.savedDownloads) else _state.value.savedDownloads
+            _state.update { it.copy(clearing = null, savedDownloads = saved, message = message, usage = usage ?: it.usage) }
         }
     }
 }
@@ -177,6 +178,9 @@ fun StorageScreen(state: StorageUiState, onClear: (StorageArea) -> Unit, onBack:
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             val usage = state.usage
+            val clearable = usage?.bytes?.entries?.sumOf { (area, bytes) ->
+                if (area == StorageArea.TELEGRAM && state.savedDownloads) 0L else bytes
+            } ?: 0L
             Text(
                 if (usage == null) stringResource(R.string.storage_measuring)
                 else stringResource(R.string.storage_total, size(usage.total)) +
@@ -185,7 +189,7 @@ fun StorageScreen(state: StorageUiState, onClear: (StorageArea) -> Unit, onBack:
             )
             Button(
                 onClick = { confirmAll = true },
-                enabled = state.clearing == null && !state.clearingAll && (usage?.total ?: 0L) > 0L,
+                enabled = state.clearing == null && !state.clearingAll && clearable > 0L,
                 modifier = Modifier.fillMaxWidth().focusHighlight().testTag("storage-clear-all"),
             ) { Text(stringResource(if (state.clearingAll) R.string.storage_clearing else R.string.storage_clear_all)) }
             StorageArea.entries.forEach { area ->

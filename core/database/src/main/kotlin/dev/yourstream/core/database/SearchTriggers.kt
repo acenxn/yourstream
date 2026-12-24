@@ -12,7 +12,12 @@ object SearchTriggers {
     private fun one(value: String) =
         "INSERT INTO search_dirty (item_id) SELECT $value WHERE NOT EXISTS (SELECT 1 FROM search_dirty WHERE item_id = $value);"
 
-    private const val ITEM_COLUMNS = "kind, title, year, search_text, hidden, available_count, max_resolution, season_count, episode_count, total_size, latest_added_at"
+    private val ITEM_COLUMN_LIST = listOf(
+        "kind", "title", "year", "search_text", "hidden", "available_count",
+        "max_resolution", "season_count", "episode_count", "total_size", "latest_added_at",
+    )
+    private val ITEM_COLUMNS = ITEM_COLUMN_LIST.joinToString(", ")
+    private val ITEM_CHANGED = "WHEN " + ITEM_COLUMN_LIST.joinToString(" OR ") { "OLD.$it IS NOT NEW.$it" }
 
     private val NAMES = listOf(
         "search_item_insert", "search_item_update", "search_meta_insert", "search_meta_update", "search_meta_delete",
@@ -22,7 +27,7 @@ object SearchTriggers {
 
     private fun statements(db: SupportSQLiteDatabase): List<String> = listOf(
         "CREATE TRIGGER search_item_insert AFTER INSERT ON library_item BEGIN ${one("NEW.id")} END",
-        "CREATE TRIGGER search_item_update AFTER UPDATE OF $ITEM_COLUMNS ON library_item BEGIN ${one("NEW.id")} END",
+        "CREATE TRIGGER search_item_update AFTER UPDATE OF $ITEM_COLUMNS ON library_item $ITEM_CHANGED BEGIN ${one("NEW.id")} END",
         "CREATE TRIGGER search_meta_insert AFTER INSERT ON item_metadata BEGIN ${one("NEW.item_id")} END",
         "CREATE TRIGGER search_meta_update AFTER UPDATE ON item_metadata ${LibraryTriggers.changed(db, "item_metadata", setOf("fetched_at"))} BEGIN ${one("NEW.item_id")} END",
         "CREATE TRIGGER search_meta_delete AFTER DELETE ON item_metadata BEGIN ${one("OLD.item_id")} END",
@@ -36,7 +41,7 @@ object SearchTriggers {
         """CREATE TRIGGER search_parsed_update AFTER UPDATE ON media_parsed ${LibraryTriggers.changed(db, "media_parsed")} BEGIN
             INSERT INTO search_dirty (item_id) SELECT DISTINCT item_id FROM media_link WHERE media_id = NEW.media_id
               AND item_id NOT IN (SELECT item_id FROM search_dirty); END""",
-        """CREATE TRIGGER search_chat_rename AFTER UPDATE OF title ON indexed_chat BEGIN
+        """CREATE TRIGGER search_chat_rename AFTER UPDATE OF title ON indexed_chat WHEN OLD.title IS NOT NEW.title BEGIN
             INSERT INTO search_dirty (item_id) SELECT DISTINCT l.item_id FROM media_link l JOIN media m ON m.id = l.media_id
               WHERE m.chat_id = NEW.chat_id AND l.item_id NOT IN (SELECT item_id FROM search_dirty); END""",
     )

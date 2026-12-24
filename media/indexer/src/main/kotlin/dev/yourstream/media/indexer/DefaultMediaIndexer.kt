@@ -5,6 +5,7 @@ import dev.yourstream.core.common.Clock
 import dev.yourstream.core.common.Logger
 import dev.yourstream.core.database.YourStreamDatabase
 import dev.yourstream.core.database.entity.IndexedChatEntity
+import dev.yourstream.media.api.MediaIndexListener
 import dev.yourstream.media.api.MediaIndexer
 import dev.yourstream.media.api.model.IndexMode
 import dev.yourstream.media.api.model.IndexState
@@ -24,6 +25,7 @@ class DefaultMediaIndexer @Inject constructor(
     private val tracker: IndexProgressTracker,
     private val clock: Clock,
     private val logger: Logger,
+    private val listeners: Set<@JvmSuppressWildcards MediaIndexListener> = emptySet(),
 ) : MediaIndexer {
 
     private val chats = db.indexedChatDao()
@@ -52,7 +54,12 @@ class DefaultMediaIndexer @Inject constructor(
 
     override suspend fun disableChat(chatId: Long, purge: Boolean) {
         cancel(chatId)
-        if (purge) chats.delete(chatId) else chats.setEnabled(chatId, false, clock.nowMillis())
+        if (purge) {
+            chats.delete(chatId)
+            listeners.forEach { it.onIndexChanged() }
+        } else {
+            chats.setEnabled(chatId, false, clock.nowMillis())
+        }
         logger.i(TAG, "indexing disabled for chat $chatId (purge=$purge)")
     }
 
@@ -60,7 +67,11 @@ class DefaultMediaIndexer @Inject constructor(
         if (chats.isEnabled(chatId) != true) return
         // Paused chats wait for resume(): periodic syncs and "sync now" leave them alone.
         if (chats.isPaused(chatId) == true) return
-        chats.setState(chatId, IndexState.QUEUED.name, null, clock.nowMillis())
+        val currentState = chats.get(chatId)?.state?.let { s -> IndexState.entries.firstOrNull { it.name == s } }
+        if (currentState?.isActive != true) {
+            tracker.consumeStopRequest(chatId)
+            chats.setState(chatId, IndexState.QUEUED.name, null, clock.nowMillis())
+        }
         scheduler.schedule(chatId, mode)
     }
 
@@ -112,8 +123,10 @@ class DefaultMediaIndexer @Inject constructor(
         tracker.requestStop(chatId, reason)
         scheduler.cancel(chatId)
         if (tracker.progress.value[chatId] == null) {
-            tracker.consumeStopRequest(chatId)
             val state = chats.get(chatId)?.state?.let { s -> IndexState.entries.firstOrNull { it.name == s } }
+            if (state?.isActive != true) {
+                tracker.consumeStopRequest(chatId)
+            }
             if (stoppedState == IndexState.PAUSED || state == null || state.isPending) {
                 chats.setState(chatId, stoppedState.name, null, clock.nowMillis())
             }

@@ -58,7 +58,7 @@ object Presentation {
                 title = s.metadataTitle ?: s.title,
                 subtitle = subtitle(s.year, s.episodeCount.takeIf { s.kind == LibraryKind.SERIES && it > 0 }),
                 progress = s.progress?.takeIf { !it.completed && it.positionMs > 0 }?.fraction
-                    ?: if (s.kind == LibraryKind.SERIES && !seriesWatched && s.watchedEpisodeCount > 0) s.watchedEpisodeCount.toFloat() / s.episodeCount else null,
+                    ?: if (s.kind == LibraryKind.SERIES && !seriesWatched && s.episodeCount > 0 && s.watchedEpisodeCount > 0) s.watchedEpisodeCount.toFloat() / s.episodeCount else null,
                 badge = resolution(s.maxResolution),
                 posterUrl = artwork(s),
                 watched = watched,

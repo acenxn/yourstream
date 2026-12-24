@@ -17,7 +17,9 @@ import dev.yourstream.telegram.api.model.TelegramFile
 import dev.yourstream.telegram.api.model.TelegramMediaContentType
 import dev.yourstream.telegram.api.model.TelegramMediaFile
 import dev.yourstream.telegram.api.model.TelegramMediaMessage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.security.MessageDigest
 import javax.inject.Inject
@@ -58,27 +60,44 @@ class LocalScanner @Inject constructor(
         ensureRow(source)
         val runId = store.startRun(source.id, IndexMode.INCREMENTAL)
         store.setState(source.id, IndexState.SCANNING)
-        val files = try {
-            lister.list(source)
+        val listing = try {
+            lister.listResult(source)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: SecurityException) {
             return@withContext finish(runId, source, failed = if (source.kind == LocalSourceKind.FOLDER) NO_FOLDER_ACCESS else NO_VIDEO_PERMISSION)
         } catch (e: Exception) {
             logger.w(TAG, "listing ${source.kind} failed", e)
             return@withContext finish(runId, source, failed = LISTING_FAILED)
         }
+        ensureActive()
 
+        val files = listing.files
         store.setState(source.id, IndexState.PROCESSING)
-        val items = files.mapNotNull { normalize(source, it) }
+        val items = files.mapNotNull {
+            ensureActive()
+            normalize(source, it)
+        }
         var added = 0
         var updated = 0
         items.chunked(PAGE).forEach { page ->
+            ensureActive()
             val w = store.savePage(page, cursor = null)
             added += w.added; updated += w.updated
         }
         // Files no longer listed were deleted or moved out of the folder.
-        val present = items.mapTo(HashSet()) { it.messageId }
-        val gone = liveIds(source.id).filterNot { it in present }
-        val deleted = if (gone.isEmpty()) 0 else gone.chunked(PAGE).sumOf { store.markDeleted(source.id, it) }
+        // Skip deletion when listing was truncated at MAX_FILES so unseen files aren't dropped.
+        val deleted = if (listing.truncated) {
+            logger.w(TAG, "listing ${source.kind} truncated at ${files.size} files; skipping deletion pass")
+            0
+        } else {
+            val present = items.mapTo(HashSet()) { it.messageId }
+            val gone = liveIds(source.id).filterNot { it in present }
+            if (gone.isEmpty()) 0 else gone.chunked(PAGE).sumOf { chunk ->
+                ensureActive()
+                store.markDeleted(source.id, chunk)
+            }
+        }
 
         finish(runId, source, added = added, updated = updated, deleted = deleted, seen = files.size)
     }

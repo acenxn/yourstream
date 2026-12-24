@@ -56,7 +56,7 @@ class ProgressSyncStore @Inject constructor(
             for ((_, pair) in newest) {
                 val (unit, r) = pair
                 val local = watch.state(unit.itemId, unit.episodeKey)
-                if (!ProgressMerge.shouldApply(r, local?.lastWatchedAt)) continue
+                if (!ProgressMerge.shouldApply(r, local?.lastWatchedAt, local?.completed ?: false, local?.positionMs ?: 0L)) continue
                 watch.upsertState(
                     WatchStateEntity(
                         itemId = unit.itemId, episodeKey = unit.episodeKey,

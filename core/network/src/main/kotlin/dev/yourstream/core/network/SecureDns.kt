@@ -51,11 +51,30 @@ object SecureDns {
         .build()
 
     /** Hosts resolved through DNS over HTTPS right now (for diagnostics). */
-    fun securedHosts(now: Long = System.currentTimeMillis()): Set<String> = viaDoh.filterValues { it > now }.keys
+    fun securedHosts(now: Long = System.currentTimeMillis()): Set<String> {
+        viaDoh.entries.removeIf { it.value <= now }
+        return viaDoh.filterValues { it > now }.keys
+    }
 
-    internal fun useSecure(host: String, now: Long = System.currentTimeMillis()) { viaDoh[host] = now + REMEMBER_MS }
+    internal fun useSecure(host: String, now: Long = System.currentTimeMillis()) {
+        viaDoh.entries.removeIf { it.value <= now }
+        viaDoh[host] = now + REMEMBER_MS
+    }
 
-    private fun secured(host: String, now: Long = System.currentTimeMillis()) = always || (viaDoh[host] ?: 0L) > now
+    internal fun isLocalName(host: String): Boolean {
+        val h = host.lowercase()
+        return h == "localhost" || h.endsWith(".local") || h.endsWith(".lan") || h.endsWith(".home.arpa")
+    }
+
+    private fun secured(host: String, now: Long = System.currentTimeMillis()): Boolean {
+        if (always) return true
+        val expiry = viaDoh[host] ?: return false
+        if (expiry <= now) {
+            viaDoh.remove(host, expiry)
+            return false
+        }
+        return true
+    }
 
     /** The [Dns] for every client of the app: [fallback] when the normal lookup fails or the host is secured. */
     val dns: Dns = Resolver(Dns.SYSTEM) { host -> secureLookup(host) }
@@ -78,6 +97,7 @@ object SecureDns {
      */
     class Resolver(private val system: Dns, private val secure: (String) -> List<InetAddress>) : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
+            if (isLocalName(hostname)) return system.lookup(hostname)
             if (secured(hostname)) return secure(hostname)
             val answer = try {
                 system.lookup(hostname)
@@ -86,14 +106,12 @@ object SecureDns {
                 useSecure(hostname)
                 return runCatching { secure(hostname) }.getOrElse { throw e }
             }
-            if (fallback && answer.isNotEmpty() && answer.all { it.isAnyLocalAddress || it.isLoopbackAddress } && !isLocalName(hostname)) {
+            if (fallback && answer.isNotEmpty() && answer.all { it.isAnyLocalAddress || it.isLoopbackAddress }) {
                 useSecure(hostname)
                 return runCatching { secure(hostname) }.getOrDefault(answer)
             }
             return answer
         }
-
-        private fun isLocalName(host: String) = host == "localhost" || host.endsWith(".local") || host.endsWith(".lan")
     }
 
     /**
@@ -107,7 +125,7 @@ object SecureDns {
             return try {
                 chain.proceed(request)
             } catch (e: IOException) {
-                if (chain.call().isCanceled() || !fallback || secured(host) || isLiteral(host)) throw e
+                if (chain.call().isCanceled() || !fallback || secured(host) || isLiteral(host) || isLocalName(host)) throw e
                 useSecure(host)
                 try {
                     chain.proceed(request)

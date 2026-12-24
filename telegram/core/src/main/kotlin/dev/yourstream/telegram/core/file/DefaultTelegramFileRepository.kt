@@ -16,6 +16,8 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -30,15 +32,27 @@ class DefaultTelegramFileRepository @Inject constructor(
     override suspend fun getFile(fileId: Int): AppResult<TelegramFile> = client.getFile(fileId)
 
     override fun observeFile(fileId: Int): Flow<TelegramFile> = channelFlow {
-        // Subscribe before asking for the current state so no update is missed in between.
+        // Subscribe before asking for the current state so no update is missed in between,
+        // and drop the initial snapshot if a newer FileChanged event already emitted.
+        val gate = Mutex()
+        var emittedUpdate = false
         launch(start = CoroutineStart.UNDISPATCHED) {
             client.events
                 .filterIsInstance<TelegramEvent.FileChanged>()
                 .map { it.file }
                 .filter { it.id == fileId }
-                .collect { send(it) }
+                .collect { update ->
+                    gate.withLock {
+                        emittedUpdate = true
+                        send(update)
+                    }
+                }
         }
-        client.getFile(fileId).onOk { send(it) }
+        client.getFile(fileId).onOk { snapshot ->
+            gate.withLock {
+                if (!emittedUpdate) send(snapshot)
+            }
+        }
     }.distinctUntilChanged()
 
     override suspend fun download(fileId: Int, priority: Int, offset: Long, limit: Long): AppResult<TelegramFile> {

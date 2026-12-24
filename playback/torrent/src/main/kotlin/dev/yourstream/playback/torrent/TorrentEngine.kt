@@ -55,6 +55,7 @@ class TorrentEngine(
     )
     private val lock = Mutex()
     private val streams = ConcurrentHashMap<String, TorrentStream>()
+    private val inFlightOpens = java.util.concurrent.atomic.AtomicInteger()
 
     @Volatile private var session: SessionManager? = null
     private var idleStop: Job? = null
@@ -68,55 +69,80 @@ class TorrentEngine(
      */
     suspend fun open(request: TorrentRequest, onStats: (TorrentStats) -> Unit = {}): TorrentStream = withContext(Dispatchers.IO) {
         if (!TorrentPlan.isInfoHash(request.infoHash)) throw TorrentException("This is not a torrent.", retryable = false)
-        lock.withLock {
-            idleStop?.cancel()
-            onStats(TorrentStats(TorrentPhase.STARTING))
-            val s = session()
+        inFlightOpens.incrementAndGet()
+        var sessionRef: SessionManager? = null
+        var handle: TorrentHandle? = null
+        var dir: File? = null
+        var failed = false
+        try {
             val hash = Sha1Hash.parseHex(request.key)
-            streams[request.key]?.let { closeNow(it) }
+            val s = lock.withLock {
+                idleStop?.cancel()
+                onStats(TorrentStats(TorrentPhase.STARTING))
+                val mgr = session()
+                streams[request.key]?.let { closeNow(it) }
+                mgr
+            }
+            sessionRef = s
             // The same torrent closed a moment ago may still be on its way out of the session.
             withTimeoutOrNull(5_000) { while (s.find(hash)?.isValid == true) delay(100) }
-            val dir = File(root, request.key).apply { mkdirs() }
-            if (root.usableSpace < MIN_FREE_BYTES) throw TorrentException("Not enough free space on the device to stream (at least ${MIN_FREE_BYTES shr 20} MB needed).", retryable = false)
-
-            s.download(TorrentPlan.magnet(request), dir, TorrentFlags.DEFAULT_DONT_DOWNLOAD)
-            val handle = withTimeoutOrNull(15_000) {
-                var h: TorrentHandle? = null
-                while (h == null) {
-                    h = s.find(hash)?.takeIf { it.isValid }
-                    if (h == null) delay(100)
+            val torrentDir = lock.withLock {
+                idleStop?.cancel()
+                val d = File(root, request.key).apply { mkdirs() }
+                if (root.usableSpace < MIN_FREE_BYTES) {
+                    throw TorrentException("Not enough free space on the device to stream (at least ${MIN_FREE_BYTES shr 20} MB needed).", retryable = false)
                 }
-                h
-            } ?: throw TorrentException("The torrent engine could not start this torrent.")
-            try {
-                // Not queued behind other torrents: this one plays now.
-                handle.unsetFlags(TorrentFlags.AUTO_MANAGED)
-                handle.resume()
-                awaitMetadata(handle, onStats)
-                val stream = prepare(request, handle, dir)
-                // The played file must not stay at priority 0: libtorrent keeps the pieces of such
-                // files in a hidden part file, not in the file itself. Which of its pieces download
-                // is steered piece by piece (steer).
-                handle.filePriority(stream.fileIndex, Priority.DEFAULT)
+                s.download(TorrentPlan.magnet(request), d, TorrentFlags.DEFAULT_DONT_DOWNLOAD)
+                d
+            }
+            dir = torrentDir
+            val h = withTimeoutOrNull(15_000) {
+                var found: TorrentHandle? = null
+                while (found == null) {
+                    found = s.find(hash)?.takeIf { it.isValid }
+                    if (found == null) delay(100)
+                }
+                found
+            } ?: run {
+                s.find(hash)?.takeIf { it.isValid }?.let { runCatching { s.remove(it, SessionHandle.DELETE_FILES) } }
+                throw TorrentException("The torrent engine could not start this torrent.")
+            }
+            handle = h
+            // Not queued behind other torrents: this one plays now.
+            h.unsetFlags(TorrentFlags.AUTO_MANAGED)
+            h.resume()
+            awaitMetadata(h, onStats)
+            val stream = prepare(request, h, torrentDir)
+            // The played file must not stay at priority 0: libtorrent keeps the pieces of such
+            // files in a hidden part file, not in the file itself. Which of its pieces download
+            // is steered piece by piece (steer).
+            lock.withLock {
+                if (session !== s || !h.isValid) {
+                    throw TorrentException("The torrent engine was stopped while opening this torrent.")
+                }
+                h.filePriority(stream.fileIndex, Priority.DEFAULT)
                 streams[request.key] = stream
                 stream.jobs = scope.launch {
                     launch { steer(stream) }
                     launch { watch(stream) }
                 }
-                stream
-            } catch (e: Throwable) {
-                runCatching { s.remove(handle, SessionHandle.DELETE_FILES) }
-                dir.deleteRecursively()
-                scheduleStop()
-                throw e
             }
+            stream
+        } catch (e: Throwable) {
+            failed = true
+            handle?.let { h -> runCatching { sessionRef?.remove(h, SessionHandle.DELETE_FILES) } }
+            dir?.let { d -> runCatching { d.deleteRecursively() } }
+            throw e
+        } finally {
+            inFlightOpens.decrementAndGet()
+            if (failed) scheduleStop()
         }
     }
 
     /** Stops [stream] and deletes its data; the session stops later if nothing else plays. */
     fun close(stream: TorrentStream) {
         if (stream.closed) return
-        stream.closed = true
+        stream.markClosed()
         stream.jobs?.cancel()
         // Stop transferring at once; removal waits for the engine lock (another stream may be starting).
         scope.launch { runCatching { stream.handle.pause() } }
@@ -124,7 +150,7 @@ class TorrentEngine(
     }
 
     private fun closeNow(stream: TorrentStream) {
-        stream.closed = true
+        stream.markClosed()
         stream.jobs?.cancel()
         streams.remove(stream.key, stream)
         runCatching { session?.remove(stream.handle, SessionHandle.DELETE_FILES) }
@@ -193,11 +219,26 @@ class TorrentEngine(
                     val priorities = Array(s.map.numPieces) { Priority.IGNORE }
                     for (p in window) priorities[p] = Priority.TOP_PRIORITY
                     for (p in tail) priorities[p] = Priority.TOP_PRIORITY
-                    for (p in waiting) priorities[p] = Priority.TOP_PRIORITY
+                    for (p in waiting) {
+                        for (k in 0..2) {
+                            val up = p + k
+                            if (up <= s.map.lastPiece) priorities[up] = Priority.TOP_PRIORITY
+                        }
+                    }
                     s.handle.prioritizePieces(priorities)
                     s.handle.clearPieceDeadlines()
-                    for ((p, ms) in s.map.deadlines(window, have, deadlines)) s.handle.setPieceDeadline(p, ms)
-                    for (p in waiting) s.handle.setPieceDeadline(p, 0)
+                    for ((p, ms) in s.map.deadlines(tail, have, tail.count().coerceAtMost(4))) {
+                        s.handle.setPieceDeadline(p, ms + 500)
+                    }
+                    for ((p, ms) in s.map.deadlines(window, have, deadlines)) {
+                        s.handle.setPieceDeadline(p, ms)
+                    }
+                    for (p in waiting) {
+                        for (k in 0..2) {
+                            val up = p + k
+                            if (up <= s.map.lastPiece && !have(up)) s.handle.setPieceDeadline(up, k * 300)
+                        }
+                    }
                     lastStart = window.first
                     lastWaiting = waiting
                     lastMissing = missing
@@ -290,7 +331,7 @@ class TorrentEngine(
         idleStop = scope.launch {
             delay(IDLE_STOP_MS)
             lock.withLock {
-                if (streams.isEmpty()) {
+                if (streams.isEmpty() && inFlightOpens.get() == 0) {
                     session?.let { runCatching { it.stop() } }
                     session = null
                     root.deleteRecursively()

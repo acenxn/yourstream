@@ -21,7 +21,11 @@ class AndroidConnectivity(context: Context) {
     init {
         manager?.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) { _state.value = of(capabilities) }
-            override fun onLost(network: Network) { _state.value = Connectivity.NONE }
+            override fun onLost(network: Network) {
+                val active = manager.activeNetwork
+                _state.value = if (active == null || active == network) Connectivity.NONE
+                else manager.getNetworkCapabilities(active)?.let(::of) ?: Connectivity.NONE
+            }
         })
     }
 

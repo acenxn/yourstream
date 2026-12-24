@@ -188,9 +188,9 @@ class AccountViewModel @Inject constructor(
         // The spinner may show for a while (TDLib starting, a slow network), never forever.
         viewModelScope.launch {
             state.collect { s ->
-                if (s.step == AccountStep.Starting) {
+                if (s.step == AccountStep.Starting && s.startProblem == null) {
                     if (slowTimer == null) slowTimer = launch { kotlinx.coroutines.delay(SLOW_START_MS); slow.value = true }
-                } else {
+                } else if (s.step != AccountStep.Starting) {
                     slowTimer?.cancel(); slowTimer = null; slow.value = false
                 }
             }
@@ -200,33 +200,37 @@ class AccountViewModel @Inject constructor(
     fun onAction(action: AccountAction) {
         if (action == AccountAction.ChangeNumber) { error.value = null; editingPhone.value = true; return }
         if (action == AccountAction.DismissNotice) { account.dismissNotice(); return }
+        if (busy.value) return
+        busy.value = true; error.value = null
         viewModelScope.launch {
-            busy.value = true; error.value = null
-            val result = when (action) {
-                is AccountAction.Submit -> when (state.value.step) {
-                    AccountStep.Phone -> auth.submitPhoneNumber(action.text)
-                    is AccountStep.Code -> auth.submitCode(action.text)
-                    is AccountStep.Password -> auth.submitPassword(action.text)
-                    AccountStep.Email -> auth.submitEmailAddress(action.text)
-                    is AccountStep.EmailCode -> auth.submitEmailCode(action.text)
-                    else -> AppResult.Ok(Unit)
-                }
-                AccountAction.Resend -> auth.resendCode()
-                AccountAction.UseQr -> auth.requestQrCodeLogin()
-                AccountAction.LogOut -> account.signOut()
-                AccountAction.StartTelegram -> {
-                    slow.value = false; slowTimer?.cancel(); slowTimer = null
-                    // Not running (safe mode, stopped, failed): start it. Running but stuck: restart it.
-                    when (telegram.status.value) {
-                        is dev.yourstream.telegram.api.model.TelegramStatus.Stopped, is dev.yourstream.telegram.api.model.TelegramStatus.Failed -> telegram.start()
-                        else -> telegram.restart()
+            try {
+                val result = when (action) {
+                    is AccountAction.Submit -> when (state.value.step) {
+                        AccountStep.Phone -> auth.submitPhoneNumber(action.text)
+                        is AccountStep.Code -> auth.submitCode(action.text)
+                        is AccountStep.Password -> auth.submitPassword(action.text)
+                        AccountStep.Email -> auth.submitEmailAddress(action.text)
+                        is AccountStep.EmailCode -> auth.submitEmailCode(action.text)
+                        else -> AppResult.Ok(Unit)
                     }
+                    AccountAction.Resend -> auth.resendCode()
+                    AccountAction.UseQr -> auth.requestQrCodeLogin()
+                    AccountAction.LogOut -> account.signOut()
+                    AccountAction.StartTelegram -> {
+                        slow.value = false; slowTimer?.cancel(); slowTimer = null
+                        // Not running (safe mode, stopped, failed): start it. Running but stuck: restart it.
+                        when (telegram.status.value) {
+                            is dev.yourstream.telegram.api.model.TelegramStatus.Stopped, is dev.yourstream.telegram.api.model.TelegramStatus.Failed -> telegram.start()
+                            else -> telegram.restart()
+                        }
+                    }
+                    AccountAction.ChangeNumber, AccountAction.DismissNotice -> AppResult.Ok(Unit)
                 }
-                AccountAction.ChangeNumber, AccountAction.DismissNotice -> AppResult.Ok(Unit)
+                if (result is AppResult.Err) error.value = result.error
+                else if (action is AccountAction.Submit || action == AccountAction.UseQr) editingPhone.value = false
+            } finally {
+                busy.value = false
             }
-            if (result is AppResult.Err) error.value = result.error
-            else if (action is AccountAction.Submit || action == AccountAction.UseQr) editingPhone.value = false
-            busy.value = false
         }
     }
 
@@ -349,8 +353,8 @@ fun AccountScreen(state: AccountUiState, onAction: (AccountAction) -> Unit, onBa
 /** Brand header and a scrolling, keyboard-aware column; content width capped for tablets and TV. */
 @Composable
 private fun SignInFrame(onBack: () -> Unit, content: @Composable () -> Unit) {
-    // Status bar inset: already consumed by the phone shell, applied here on tablets and TV.
-    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).imePadding(), contentAlignment = Alignment.TopCenter) {
+    // Status bar & navigation bar insets: already consumed by the phone shell, applied here on tablets, TV, and edge-to-edge sign-in.
+    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Horizontal)).imePadding(), contentAlignment = Alignment.TopCenter) {
         Column(
             Modifier.widthIn(max = 480.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -455,7 +459,7 @@ private fun CodeStep(step: AccountStep.Code, state: AccountUiState, onAction: (A
         label = { Text(stringResource(R.string.account_code)) }, singleLine = true, shape = MaterialTheme.shapes.medium,
         textStyle = TextStyle(fontSize = 24.sp, letterSpacing = 8.sp, textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = { if (code.isNotEmpty()) onAction(AccountAction.Submit(code)) }),
+        keyboardActions = KeyboardActions(onDone = { if (code.isNotEmpty() && !state.busy) onAction(AccountAction.Submit(code)) }),
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp).focusRequester(focus).testTag("account-input"),
     )
     ErrorLine(state)
@@ -478,7 +482,7 @@ private fun SecretStep(
         value = text, onValueChange = { text = it }, label = { Text(label) }, singleLine = true, shape = MaterialTheme.shapes.medium,
         supportingText = hint?.let { { Text(it) } },
         keyboardOptions = KeyboardOptions(keyboardType = type, imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = { if (text.isNotBlank()) onAction(AccountAction.Submit(text.trim())) }),
+        keyboardActions = KeyboardActions(onDone = { if (text.isNotBlank() && !state.busy) onAction(AccountAction.Submit(text.trim())) }),
         visualTransformation = if (secret) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("account-input"),
     )
@@ -521,7 +525,7 @@ private fun CountryPicker(onDismiss: () -> Unit, onPick: (Country) -> Unit) {
     }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize().testTag("country-picker"), color = MaterialTheme.colorScheme.surface) {
-            Column(Modifier.imePadding()) {
+            Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
                 Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onDismiss) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(dev.yourstream.ui.core.R.string.ui_back)) }
                     OutlinedTextField(
@@ -622,8 +626,11 @@ private fun deviceCountry(context: Context): String? {
 }
 
 /** A QR code as a 1-pixel-per-module bitmap (scaled up without smoothing when drawn). */
-private fun qrBitmap(content: String): ImageBitmap {
-    val m = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, 0, 0, mapOf(EncodeHintType.MARGIN to 0))
-    val pixels = IntArray(m.width * m.height) { i -> if (m.get(i % m.width, i / m.width)) android.graphics.Color.BLACK else android.graphics.Color.WHITE }
-    return android.graphics.Bitmap.createBitmap(pixels, m.width, m.height, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
+private fun qrBitmap(content: String): ImageBitmap? {
+    if (content.isBlank()) return null
+    return runCatching {
+        val m = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, 0, 0, mapOf(EncodeHintType.MARGIN to 0))
+        val pixels = IntArray(m.width * m.height) { i -> if (m.get(i % m.width, i / m.width)) android.graphics.Color.BLACK else android.graphics.Color.WHITE }
+        android.graphics.Bitmap.createBitmap(pixels, m.width, m.height, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
+    }.getOrNull()
 }

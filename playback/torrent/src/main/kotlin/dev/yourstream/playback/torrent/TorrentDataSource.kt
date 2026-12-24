@@ -67,6 +67,9 @@ class TorrentDataSource(private val sources: (String) -> PieceSource?) : BaseDat
         val s = source ?: throw IllegalStateException("not opened")
         var attempts = 0
         while (true) {
+            if (s.isClosed) {
+                throw DataSourceException(TorrentException("The torrent stream was closed", retryable = false), PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
+            }
             val readable = try {
                 s.awaitReadable(position)
             } catch (e: InterruptedException) {
@@ -77,12 +80,16 @@ class TorrentDataSource(private val sources: (String) -> PieceSource?) : BaseDat
             } catch (e: IOException) {
                 throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
             }
+            if (s.isClosed) {
+                throw DataSourceException(TorrentException("The torrent stream was closed", retryable = false), PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
+            }
             val want = minOf(length.toLong(), readable, bytesRemaining).toInt()
             val n = try {
                 val f = file ?: RandomAccessFile(s.file, "r").also { file = it }
                 f.seek(position)
                 f.read(buffer, offset, want)
             } catch (e: FileNotFoundException) {
+                if (s.isClosed) throw DataSourceException(TorrentException("The torrent stream was closed", retryable = false), PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
                 -1 // created with the first write; it is there a moment later
             } catch (e: IOException) {
                 throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
@@ -92,6 +99,9 @@ class TorrentDataSource(private val sources: (String) -> PieceSource?) : BaseDat
                 bytesRemaining -= n
                 bytesTransferred(n)
                 return n
+            }
+            if (s.isClosed) {
+                throw DataSourceException(TorrentException("The torrent stream was closed", retryable = false), PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
             }
             // The piece is verified but its bytes have not reached the file yet: try again shortly.
             if (++attempts > 150) throw DataSourceException(IOException("downloaded data could not be read from ${s.file.name}"), PlaybackException.ERROR_CODE_IO_UNSPECIFIED)

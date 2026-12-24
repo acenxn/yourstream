@@ -34,12 +34,21 @@ class SplitLayout(val sizes: List<Long>) {
  * split file as a whole).
  */
 object SplitReads {
-    private val current = ConcurrentHashMap<Int, Int>()
+    private data class Entry(val pieceFileId: Int, val owner: Any?)
 
-    fun reading(firstFileId: Int, pieceFileId: Int) { current[firstFileId] = pieceFileId }
+    private val current = ConcurrentHashMap<Int, Entry>()
+
+    fun reading(firstFileId: Int, pieceFileId: Int) { current[firstFileId] = Entry(pieceFileId, null) }
+
+    fun reading(firstFileId: Int, pieceFileId: Int, owner: Any) { current[firstFileId] = Entry(pieceFileId, owner) }
 
     /** The piece being read, or [firstFileId] when nothing is. */
-    fun current(firstFileId: Int): Int = current[firstFileId] ?: firstFileId
+    fun current(firstFileId: Int): Int = current[firstFileId]?.pieceFileId ?: firstFileId
 
     fun forget(firstFileId: Int) { current.remove(firstFileId) }
+
+    /** Removes tracking for [firstFileId] if [owner] is still the active reader. */
+    fun close(firstFileId: Int, owner: Any) {
+        current.computeIfPresent(firstFileId) { _, entry -> if (entry.owner === owner) null else entry }
+    }
 }

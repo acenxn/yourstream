@@ -74,6 +74,7 @@ fun Timeline(
     var focused by remember { mutableStateOf(false) }
     val start by rememberUpdatedState(onScrubStart)
     val end by rememberUpdatedState(onScrubEnd)
+    val interaction by rememberUpdatedState(onInteraction)
     val shown = (scrub ?: positionMs).coerceIn(0, duration)
 
     val haptics = rememberHaptics()
@@ -83,9 +84,10 @@ fun Timeline(
         val prev = scrub
         if (prev == null) { start(); haptics.perform(Haptic.THRESHOLD) }
         else if (next / 60_000 != prev / 60_000) haptics.perform(Haptic.STEP)
-        scrub = next; onInteraction()
+        scrub = next; interaction()
     }
     fun commit() { scrub?.let { end(it) }; scrub = null; byKeys = false; presses = 0 }
+    fun cancel() { scrub = null; byKeys = false; presses = 0 }
 
     // Key scrubbing commits after a pause, so a run of presses is one seek.
     LaunchedEffect(scrub, byKeys) { if (byKeys && scrub != null) { delay(900); commit() } }
@@ -121,7 +123,7 @@ fun Timeline(
                 detectHorizontalDragGestures(
                     onDragStart = { o -> byKeys = false; begin((o.x / size.width * duration).toLong()) },
                     onDragEnd = { commit() },
-                    onDragCancel = { commit() },
+                    onDragCancel = { cancel() },
                     onHorizontalDrag = { change, _ -> change.consume(); begin((change.position.x / size.width * duration).toLong()) },
                 )
             }

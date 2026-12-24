@@ -39,11 +39,11 @@ object Progress {
 
     fun label(season: Int, number: Int, numberEnd: Int? = null): String = buildString {
         when {
-            season > 0 -> append("S%02d".format(season))
+            season > 0 -> append("S%02d".format(java.util.Locale.ROOT, season))
             season == 0 -> append("Special ")
         }
-        append(if (season < 0) "Episode $number" else "E%02d".format(number))
-        if (numberEnd != null && numberEnd > number) append(if (season < 0) "–$numberEnd" else "-E%02d".format(numberEnd))
+        append(if (season < 0) "Episode $number" else "E%02d".format(java.util.Locale.ROOT, number))
+        if (numberEnd != null && numberEnd > number) append(if (season < 0) "–$numberEnd" else "-E%02d".format(java.util.Locale.ROOT, numberEnd))
     }
 
     /**

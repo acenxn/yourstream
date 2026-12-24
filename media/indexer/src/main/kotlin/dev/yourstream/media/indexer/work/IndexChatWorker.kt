@@ -41,8 +41,15 @@ class IndexChatWorker @AssistedInject constructor(
 
         // TDLib may still be starting (the process was launched just for this work).
         store.setState(chatId, IndexState.CONNECTING)
-        val ready = withTimeoutOrNull(READY_TIMEOUT) { auth.state.first { it == AuthState.Ready } }
-        if (ready == null) {
+        val authState = withTimeoutOrNull(READY_TIMEOUT) {
+            auth.state.first { it == AuthState.Ready || it.isSignedOut() }
+        }
+        if (authState != AuthState.Ready) {
+            if (authState != null && authState.isSignedOut()) {
+                logger.i(TAG, "Telegram signed out ($authState); stopping chat $chatId")
+                store.setState(chatId, IndexState.IDLE)
+                return Result.failure()
+            }
             logger.w(TAG, "Telegram not ready; retrying chat $chatId later")
             return if (runAttemptCount < MAX_ATTEMPTS) {
                 store.setState(chatId, IndexState.QUEUED, NOT_READY)
@@ -69,6 +76,9 @@ class IndexChatWorker @AssistedInject constructor(
             Outcome.FAILED, Outcome.CANCELLED -> Result.failure()
         }
     }
+
+    private fun AuthState.isSignedOut(): Boolean =
+        this == AuthState.WaitPhoneNumber || this is AuthState.NotConfigured || this == AuthState.Closed
 
     companion object {
         const val KEY_CHAT_ID = "chatId"

@@ -57,6 +57,11 @@ interface IndexStore {
 
     /** Records the post above [file] ("" = none) and re-parses the file with it. */
     suspend fun applyContext(file: UntitledFile, context: String) {}
+
+    /** Records posts above a batch of files in one transaction. */
+    suspend fun applyContexts(updates: List<Pair<UntitledFile, String>>) {
+        for ((file, context) in updates) applyContext(file, context)
+    }
     suspend fun cursor(chatId: Long, filter: MediaSearchFilter): ScanCursor
 
     /** The segments of [filter]'s split backfill, highest first (empty: not split). */

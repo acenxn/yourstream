@@ -51,7 +51,8 @@ class AdaptiveStreaming(
             p.risk == RebufferRisk.HIGH && !riskPaused -> {
                 riskPaused = true
                 // Everything for the playing file: stop prefetches and make sure its download is live.
-                scope.launch { governor.pausePrefetch(RISK); streamer.refreshDownloads() }
+                governor.markPrefetchPaused(RISK)
+                scope.launch { governor.cancelActivePrefetches(); streamer.refreshDownloads() }
             }
             p.risk == RebufferRisk.NONE && riskPaused -> { riskPaused = false; governor.resumePrefetch(RISK) }
         }

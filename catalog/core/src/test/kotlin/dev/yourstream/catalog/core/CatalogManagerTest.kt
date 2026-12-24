@@ -292,4 +292,47 @@ class CatalogManagerTest {
         m.page(ta, genre = "Drama"); m.page(ta); m.page(ta, genre = "Drama")
         assertEquals(listOf("page:ta:0:Drama", "page:ta:0"), a.calls.filter { it.startsWith("page:") })
     }
+
+    @Test
+    fun discoverCursorKeepsCatalogTypeWhenMovieAndSeriesShareCatalogId() = runTest {
+        val shared = object : CatalogProvider {
+            override val id = CatalogProviderId("cinemeta")
+            override val displayName = "Cinemeta"
+            override val attribution = "Cinemeta"
+            private val movieCat = CatalogDescriptor(id, "top", CatalogType.MOVIE, "Top Movies", extras = listOf(CatalogExtra("skip")))
+            private val seriesCat = CatalogDescriptor(id, "top", CatalogType.SERIES, "Top Series", extras = listOf(CatalogExtra("skip")))
+            override suspend fun describe() = AppResult.Ok(
+                CatalogProviderInfo(id, displayName, "1", null, listOf(movieCat, seriesCat), listOf("catalog", "meta"), emptyList(), "https://cinemeta"),
+            )
+            override suspend fun page(catalog: CatalogDescriptor, skip: Int, genre: String?): AppResult<CatalogPage> {
+                val items = if (catalog.type == CatalogType.MOVIE) {
+                    listOf("Movie 1", "Movie 2", "Movie 3").map { CatalogItem(CatalogItemRef(id, CatalogType.MOVIE, it), it, catalogId = "top") }
+                } else {
+                    listOf("Series 1", "Series 2", "Series 3").map { CatalogItem(CatalogItemRef(id, CatalogType.SERIES, it), it, catalogId = "top") }
+                }
+                val slice = items.drop(skip).take(2)
+                return AppResult.Ok(CatalogPage(slice, if (skip + slice.size < items.size) skip + slice.size else null))
+            }
+            override suspend fun search(query: String, type: CatalogType?) = AppResult.Err(AppError.InvalidState("no search"))
+            override suspend fun metadata(ref: CatalogItemRef) = AppResult.Ok(CatalogMetadata(ref, "Meta for ${ref.id}", description = "ok"))
+        }
+        val m = manager(shared)
+        val p1 = m.discover(DiscoverRequest(type = CatalogType.SERIES))
+        assertEquals(listOf("Series 1", "Series 2"), p1.items.map { it.title })
+        val p2 = m.discover(DiscoverRequest(type = CatalogType.SERIES, cursor = p1.next))
+        assertEquals(listOf("Series 3"), p2.items.map { it.title }, "page 2 of Series must not pull from Movie catalog")
+
+        // Empty metaIdPrefixes means provider answers metadata for any id.
+        val meta = m.metadata(p1.items.first())
+        assertEquals(CatalogSource.Provider(shared.id), meta.source)
+        assertEquals("Meta for Series 1", meta.value.title)
+    }
+
+    @Test
+    fun corruptCacheEntryIsEvictedAndRefetched() = runTest {
+        cache.put("regional", "page:MOVIE:hi:0", CatalogCacheEntry("{broken", clock.now, clock.now + 60_000))
+        val r = manager().discover(DiscoverRequest(language = "hi"))
+        assertEquals(listOf("Jawan"), r.items.map { it.title })
+        assertEquals(1, a.calls.count { it == "page:hi:0" })
+    }
 }

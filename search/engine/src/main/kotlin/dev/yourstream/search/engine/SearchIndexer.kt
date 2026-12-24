@@ -23,7 +23,7 @@ class SearchIndexer @Inject constructor(private val db: YourStreamDatabase) {
     private val dao = db.searchDao()
     private val lock = Mutex()
     @Volatile private var vocabulary: TermIndex? = null
-    private var genreNames: Set<String>? = null
+    @Volatile private var genreNames: Set<String>? = null
 
     /** Bumped whenever the index changes (invalidates cached result lists). */
     val version = AtomicLong()
@@ -58,6 +58,13 @@ class SearchIndexer @Inject constructor(private val db: YourStreamDatabase) {
 
     /** Frees the in-memory vocabulary (memory pressure); rebuilt on next use. */
     fun dropVocabulary() { vocabulary = null }
+
+    /** Clears in-memory vocabulary and genre cache and bumps [version] (e.g. on sign-out). */
+    fun clear() {
+        vocabulary = null
+        genreNames = null
+        version.incrementAndGet()
+    }
 
     /** The library's vocabulary (loaded on first use, then kept up to date by [flush]). */
 

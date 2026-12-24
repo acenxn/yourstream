@@ -169,21 +169,31 @@ class PlayerViewModel @Inject constructor(
     private val extras = MutableStateFlow(PlayerExtras())
     private val selectedSeason = MutableStateFlow<Long?>(null)
 
+    private var lastMediaId: Long? = route.mediaId
+    private var lastResumeMs: Long? = null
+
     /** For the video surface only. */
     val player: Player get() = controller.player
 
+    private val seasonsFlow: Flow<List<SeasonTab>> = target.episodeId?.let {
+        series.seasons(target.itemId).map { list -> list.map { SeasonTab(it.id, it.displayName) } }.catch { emit(emptyList()) }
+    } ?: flowOf(emptyList())
+
+    private val effectiveSeasonId: Flow<Long?> = combine(seasonsFlow, selectedSeason) { seasons, selected ->
+        selected ?: seasons.firstOrNull()?.seasonId
+    }.distinctUntilChanged()
+
     private val panel: Flow<EpisodesPanel?> = target.episodeId?.let { episodeId ->
-        combine(
-            series.seasons(target.itemId).map { list -> list.map { SeasonTab(it.id, it.displayName) } }.catch { emit(emptyList()) },
-            selectedSeason,
-        ) { seasons, selected -> EpisodesPanel(seasons, selected ?: seasons.firstOrNull()?.seasonId, episodeId) }
+        combine(seasonsFlow, selectedSeason) { seasons, selected ->
+            EpisodesPanel(seasons, selected ?: seasons.firstOrNull()?.seasonId, episodeId)
+        }
     } ?: flowOf(null)
 
     val state: StateFlow<PlayerUiState> = combine(controller.state, controller.tracks, extras, panel, ::map)
         .stateIn(viewModelScope, SharingStarted.Eagerly, PlayerUiState())
 
     /** Episodes of the season shown in the episode list. */
-    val episodeItems: Flow<PagingData<EpisodeItem>> = selectedSeason.filterNotNull()
+    val episodeItems: Flow<PagingData<EpisodeItem>> = effectiveSeasonId.filterNotNull()
         .flatMapLatest { seasonId -> episodes.episodes(target.itemId, seasonId) }
         .map { page -> page.map(EpisodesViewModel::item) }
         .cachedIn(viewModelScope)
@@ -193,10 +203,10 @@ class PlayerViewModel @Inject constructor(
             // Resume: the session saved before a process death is newer than the history.
             val saved = session.read()?.takeIf { it.itemId == target.itemId && it.episodeId == target.episodeId }
             val resume = saved?.positionMs ?: runCatching { history.progress(target).first() }.getOrNull()?.takeIf { !it.completed }?.positionMs
-            when (val r = controller.open(target, route.mediaId ?: saved?.mediaId, resume)) {
-                is AppResult.Err -> extras.update { it.copy(openError = r.error.toUiError()) }
-                is AppResult.Ok -> if (resume != null && resume >= RESUME_MIN_MS) extras.update { it.copy(resumedFromMs = resume) }
-            }
+            val mediaId = route.mediaId ?: saved?.mediaId
+            lastMediaId = mediaId
+            lastResumeMs = resume
+            openTarget(mediaId, resume, offerResume = true)
         }
         target.episodeId?.let { episodeId -> viewModelScope.launch { loadNeighbours(episodeId) } }
         viewModelScope.launch {
@@ -208,6 +218,19 @@ class PlayerViewModel @Inject constructor(
         viewModelScope.launch {
             state.map { it.title to it.subtitle }.filter { it.first.isNotBlank() }.distinctUntilChanged()
                 .collect { (title, subtitle) -> active.attach(controller.player, title, subtitle) }
+        }
+    }
+
+    private suspend fun openTarget(mediaId: Long?, positionMs: Long?, offerResume: Boolean) {
+        extras.update { it.copy(openError = null) }
+        when (val r = controller.open(target, mediaId, positionMs)) {
+            is AppResult.Err -> extras.update { it.copy(openError = r.error.toUiError()) }
+            is AppResult.Ok -> extras.update {
+                it.copy(
+                    openError = null,
+                    resumedFromMs = if (offerResume && positionMs != null && positionMs >= RESUME_MIN_MS) positionMs else it.resumedFromMs,
+                )
+            }
         }
     }
 
@@ -225,13 +248,21 @@ class PlayerViewModel @Inject constructor(
             is PlayerAction.SelectSeason -> selectedSeason.value = action.seasonId
             PlayerAction.StartOver -> { controller.seekTo(0); extras.update { it.copy(resumedFromMs = null) } }
             PlayerAction.DismissResume -> extras.update { it.copy(resumedFromMs = null) }
-            PlayerAction.Retry -> controller.retry()
+            PlayerAction.Retry -> {
+                if (extras.value.openError != null) {
+                    viewModelScope.launch {
+                        val at = controller.state.value.positionMs.takeIf { it > 0 } ?: lastResumeMs
+                        openTarget(lastMediaId, at, offerResume = lastResumeMs != null && controller.state.value.positionMs == 0L)
+                    }
+                } else {
+                    controller.retry()
+                }
+            }
             is PlayerAction.PlaySource -> viewModelScope.launch {
                 val at = controller.state.value.positionMs
-                when (val r = controller.open(target, action.mediaId, at)) {
-                    is AppResult.Err -> extras.update { it.copy(openError = r.error.toUiError()) }
-                    is AppResult.Ok -> extras.update { it.copy(openError = null) }
-                }
+                lastMediaId = action.mediaId
+                lastResumeMs = at
+                openTarget(action.mediaId, at, offerResume = false)
             }
         }
     }
@@ -241,7 +272,7 @@ class PlayerViewModel @Inject constructor(
         val next = runCatching { episodes.nextEpisode(episodeId) }.getOrNull()
         val previous = runCatching { episodes.previousEpisode(episodeId) }.getOrNull()
         extras.update { it.copy(subtitle = current?.let(::episodeSubtitle), next = next?.let(::link), previous = previous?.let(::link)) }
-        if (selectedSeason.value == null) selectedSeason.value = current?.seasonId
+        if (selectedSeason.value == null && current?.seasonId != null) selectedSeason.value = current.seasonId
     }
 
     /** Saves the session every 5 s while playing, so a process death can resume. */

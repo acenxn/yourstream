@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -59,6 +60,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -108,7 +111,7 @@ internal fun TitleDetailsPage(
     val heroHeight = (LocalConfiguration.current.screenHeightDp.dp * 0.42f).coerceIn(300.dp, 560.dp)
     val heroPx = with(LocalDensity.current) { heroHeight.toPx() }
     // The top bar fills in (with the logo) once the artwork has scrolled away.
-    val collapsed by remember { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > heroPx * 0.7f } }
+    val collapsed by remember(heroPx) { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > heroPx * 0.7f } }
     val title = d?.title?.ifBlank { null } ?: state.title
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         if (layout.detailBackground == dev.yourstream.ui.screens.settings.DetailBackground.CINEMATIC) CinematicBackground(d?.backdropUrl ?: state.poster ?: m?.backdropUrl)
@@ -212,7 +215,10 @@ private fun Actions(state: CatalogTitleUiState, onAction: (CatalogTitleAction) -
         val episode = state.episode?.takeIf { state.series }
         Button(
             onClick = { haptics.perform(dev.yourstream.ui.core.Haptic.CONFIRM); onAction(CatalogTitleAction.Play) }, shape = CircleShape, enabled = !state.series || state.episodes.isNotEmpty(),
-            colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.onBackground,
+                contentColor = MaterialTheme.colorScheme.background,
+            ),
             modifier = Modifier.weight(1f).height(56.dp).focusHighlight(CircleShape).testTag("title-play"),
         ) {
             Icon(Icons.Filled.PlayArrow, contentDescription = null, Modifier.size(28.dp))
@@ -220,9 +226,13 @@ private fun Actions(state: CatalogTitleUiState, onAction: (CatalogTitleAction) -
                 style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 8.dp))
         }
         Box {
+            val moreLabel = stringResource(R.string.action_more_info)
             Surface(
                 shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier.size(56.dp).clip(CircleShape).clickable { menu = true }.focusHighlight(CircleShape).testTag("title-more"),
+                modifier = Modifier.size(56.dp).clip(CircleShape)
+                    .clickable(role = Role.Button, onClickLabel = moreLabel) { menu = true }
+                    .semantics { contentDescription = moreLabel }
+                    .focusHighlight(CircleShape).testTag("title-more"),
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
                     repeat(3) { Box(Modifier.size(5.dp).background(MaterialTheme.colorScheme.onSurface, CircleShape)) }
@@ -323,7 +333,7 @@ private fun LazyListScope.episodes(state: CatalogTitleUiState, onAction: (Catalo
             }
             // Tapping an episode opens its streams.
             if (cards) item(key = "episode-row") { EpisodeCardsRow(state.episodes, state.episode?.id) { onAction(CatalogTitleAction.SelectEpisode(it)) } }
-            else items(state.episodes, key = { "ep:" + it.id }) { e -> EpisodeRow(e, selected = e.id == state.episode?.id) { onAction(CatalogTitleAction.SelectEpisode(e)) } }
+            else itemsIndexed(state.episodes, key = { i, e -> "ep:$i:${e.id}" }) { _, e -> EpisodeRow(e, selected = e.id == state.episode?.id) { onAction(CatalogTitleAction.SelectEpisode(e)) } }
         }
     }
 }
@@ -341,7 +351,7 @@ private fun Production(companies: List<TitleDetails.Company>) {
     Column(Modifier.testTag("title-production")) {
         SectionHeading(stringResource(R.string.title_production))
         LazyRow(contentPadding = PaddingValues(horizontal = g), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(companies, key = { it.name }) { c ->
+            itemsIndexed(companies, key = { i, c -> "prod:$i:${c.name}" }) { _, c ->
                 Box(Modifier.width(100.dp).height(56.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFFE0E0E0)).padding(10.dp), contentAlignment = Alignment.Center) {
                     if (c.logoUrl != null) Artwork(c.logoUrl, c.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit, showInitials = false, placeholder = false)
                     else Text(c.name, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = Color.Black, maxLines = 2,
@@ -361,7 +371,7 @@ private fun LazyListScope.cast(d: TitleDetails?, names: List<String>) {
         Column(Modifier.testTag("title-cast")) {
             SectionHeading(stringResource(R.string.title_cast))
             LazyRow(contentPadding = PaddingValues(horizontal = g), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                items(people.take(20), key = { it.name + it.role }) { p ->
+                itemsIndexed(people.take(20), key = { i, p -> "cast:$i:${p.name}" }) { _, p ->
                     Column(Modifier.width(104.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Artwork(p.photoUrl, p.name, Modifier.size(96.dp).clip(CircleShape))
                         Text(p.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -401,7 +411,7 @@ private fun Trailers(videos: List<TitleDetails.Video>, onOpenUrl: (String) -> Un
             }
         }
         LazyRow(contentPadding = PaddingValues(horizontal = g), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(videos.filter { it.type == kind }, key = { it.youtubeKey }) { v ->
+            itemsIndexed(videos.filter { it.type == kind }, key = { i, v -> "tr:$i:${v.youtubeKey}" }) { _, v ->
                 Column(Modifier.width(240.dp).clip(RoundedCornerShape(16.dp)).clickable { onOpenUrl(v.watchUrl) }.focusHighlight().testTag("trailer:${v.youtubeKey}")) {
                     Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp))) {
                         Artwork(v.thumbnailUrl, v.name, Modifier.fillMaxSize(), showInitials = false)
@@ -450,9 +460,9 @@ private fun DetailsTable(state: CatalogTitleUiState) {
 /** TMDB's recommendations; they open their own title page (TMDB gives their IMDb id for streams). */
 @Composable
 private fun MoreLikeThis(items: List<TitleDetails.Recommendation>, onOpen: (OpenTarget) -> Unit) {
-    val tiles = items.map { r ->
+    val tiles = items.mapIndexed { i, r ->
         val type = if (r.type == MetadataType.SERIES) CatalogType.SERIES else CatalogType.MOVIE
-        Tile(MediaCardModel("rec:${r.tmdbId}", r.title, r.year?.toString(), posterUrl = r.posterUrl),
+        Tile(MediaCardModel("rec:$i:${r.tmdbId}", r.title, r.year?.toString(), posterUrl = r.posterUrl),
             OpenTarget.CatalogTitle(CatalogTitleRoute("tmdb", type.name, "tmdb:${r.tmdbId}", r.title, r.year, r.posterUrl, null)))
     }
     Column(Modifier.padding(top = 16.dp).testTag("title-similar")) {

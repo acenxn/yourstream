@@ -29,5 +29,13 @@ class ArtworkLookup(private val media: MediaRepository, private val now: () -> L
         return url
     }
 
+    fun invalidate(itemId: Long) {
+        synchronized(cache) { cache.remove(itemId) }
+    }
+
+    fun clear() {
+        synchronized(cache) { cache.clear() }
+    }
+
     private companion object { const val MAX = 300 }
 }

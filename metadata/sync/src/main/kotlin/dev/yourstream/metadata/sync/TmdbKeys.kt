@@ -29,9 +29,11 @@ interface SecretBox {
  * (hardware-backed where the device has it). Stored data is the 12-byte IV, then the ciphertext.
  */
 class KeystoreBox(private val alias: String) : SecretBox {
-    private fun key(): javax.crypto.SecretKey {
+    private val lock = Any()
+
+    private fun key(): javax.crypto.SecretKey = synchronized(lock) {
         val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (ks.getKey(alias, null) as? javax.crypto.SecretKey)?.let { return it }
+        (ks.getKey(alias, null) as? javax.crypto.SecretKey)?.let { return@synchronized it }
         val gen = javax.crypto.KeyGenerator.getInstance(android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         gen.init(
             android.security.keystore.KeyGenParameterSpec.Builder(alias, android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT)
@@ -39,7 +41,7 @@ class KeystoreBox(private val alias: String) : SecretBox {
                 .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
                 .setKeySize(256).build(),
         )
-        return gen.generateKey()
+        gen.generateKey()
     }
 
     override fun seal(plain: ByteArray): ByteArray {
@@ -121,19 +123,31 @@ class SaveTmdbKey @Inject constructor(
     private val db: YourStreamDatabase,
     private val clock: Clock,
     private val trigger: MetadataSyncTrigger,
+    private val manager: dev.yourstream.metadata.core.MetadataProviderManager,
 ) {
     suspend operator fun invoke(key: String?): AppResult<Unit> {
         val k = key?.trim()?.takeIf { it.isNotEmpty() }
         if (k != null) {
             if (!TmdbConfig.looksValid(k)) return AppResult.Err(AppError.InvalidInput("TMDB_KEY", "That doesn't look like a TMDB API key (32 letters and digits) or read access token."))
-            val check = TmdbProvider(HttpClients.create(), keys.current().withKey(k)).check(keys.current().withKey(k))
+            val candidate = keys.current().withKey(k)
+            val probeClient = HttpClients.create()
+            val check = try {
+                TmdbProvider(probeClient, candidate).check(candidate)
+            } finally {
+                probeClient.close()
+            }
             if (check is AppResult.Err) {
                 return AppResult.Err(
                     if (check.error is AppError.NotConfigured) AppError.InvalidInput("TMDB_KEY", "TMDB did not accept this key.") else check.error,
                 )
             }
         }
-        keys.store(k)
+        val stored = runCatching { keys.store(k) }
+        if (stored.isFailure) {
+            val cause = stored.exceptionOrNull()
+            return AppResult.Err(AppError.Unknown("Could not save the TMDB key on this device.", cause))
+        }
+        manager.health.reset(TmdbProvider.ID)
         db.metadataDao().retryUnmatched(clock.nowMillis())
         trigger.requestRun()
         return AppResult.Ok(Unit)

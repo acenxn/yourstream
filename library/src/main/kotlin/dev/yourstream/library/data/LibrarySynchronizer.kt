@@ -89,12 +89,17 @@ class LibrarySynchronizer @Inject constructor(
             yield()
         }
 
-        // Subtitle files whose movie/episode was not in the library yet.
-        val waiting = tracks.unattachedSubtitleFiles(BATCH)
-        if (waiting.isNotEmpty()) {
+        // Subtitle files whose movie/episode was not in the library yet (keyset-paged so unmatched ones never starve later rows).
+        var afterSubMediaId = 0L
+        while (true) {
+            val waiting = tracks.unattachedSubtitleFilesAfter(afterSubMediaId, BATCH)
+            if (waiting.isEmpty()) break
             val batch = Batch()
             db.withTransaction { dao.linkInputs(waiting).forEach { attachSubtitle(it, batch) } }
             subtitles += batch.subtitles
+            afterSubMediaId = waiting.last()
+            if (waiting.size < BATCH) break
+            yield()
         }
 
         val result = LibrarySyncResult(processed, linksChanged, created, removed, subtitles)
@@ -275,8 +280,22 @@ class LibrarySynchronizer @Inject constructor(
         val languages = dao.itemLanguageLists(itemId).flatMap { it.split(',') }.filter { it.isNotBlank() }.toSortedSet()
         dao.clearLanguages(itemId)
         if (languages.isNotEmpty()) dao.insertLanguages(languages.map { LibraryItemLanguageEntity(itemId, it) })
-        val searchText = (listOf(item.normalizedTitle) + dao.itemAlternativeTitles(itemId).map(LibraryQueryBuilder::normalize) +
-            listOfNotNull(item.year?.toString()) + languages.mapNotNull(LANGUAGE_NAMES::get)).distinct().joinToString(" ")
+        val meta = db.metadataDao().itemMetadata(itemId)
+        val titleTokens = listOfNotNull(
+            item.normalizedTitle,
+            LibraryQueryBuilder.normalize(item.title),
+            meta?.title?.let(LibraryQueryBuilder::normalize),
+            meta?.originalTitle?.let(LibraryQueryBuilder::normalize),
+        )
+        val searchText = (
+            titleTokens +
+                dao.itemAlternativeTitles(itemId).map(LibraryQueryBuilder::normalize) +
+                listOfNotNull(item.year?.toString(), meta?.year?.toString()) +
+                languages.mapNotNull(LANGUAGE_NAMES::get)
+            )
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString(" ")
         dao.setItemAggregates(
             id = itemId,
             available = counts.availableCount,
@@ -310,11 +329,18 @@ class LibrarySynchronizer @Inject constructor(
         /** Below this, a parsed title is not trusted to identify a movie or series. */
         const val MIN_TITLE_CONFIDENCE = 0.5f
 
-        /** Language names added to search text so "tamil" finds Tamil items. */
+        /** Language names added to search text so "tamil" finds Tamil items (matches LanguageCatalog). */
         val LANGUAGE_NAMES = mapOf(
-            "ta" to "tamil", "te" to "telugu", "hi" to "hindi", "ml" to "malayalam", "kn" to "kannada", "bn" to "bengali",
-            "mr" to "marathi", "pa" to "punjabi", "gu" to "gujarati", "en" to "english", "ko" to "korean", "ja" to "japanese",
-            "zh" to "chinese", "es" to "spanish", "fr" to "french", "de" to "german", "ar" to "arabic", "ur" to "urdu",
+            "ta" to "tamil", "te" to "telugu", "hi" to "hindi", "ml" to "malayalam", "kn" to "kannada",
+            "bn" to "bengali", "mr" to "marathi", "gu" to "gujarati", "pa" to "punjabi", "or" to "odia",
+            "as" to "assamese", "ur" to "urdu", "si" to "sinhala", "ne" to "nepali", "bho" to "bhojpuri",
+            "sa" to "sanskrit", "en" to "english", "ko" to "korean", "ja" to "japanese", "zh" to "chinese",
+            "es" to "spanish", "fr" to "french", "de" to "german", "it" to "italian", "pt" to "portuguese",
+            "ru" to "russian", "ar" to "arabic", "tr" to "turkish", "th" to "thai", "id" to "indonesian",
+            "ms" to "malay", "vi" to "vietnamese", "tl" to "filipino", "fa" to "persian", "he" to "hebrew",
+            "pl" to "polish", "nl" to "dutch", "uk" to "ukrainian", "sv" to "swedish", "no" to "norwegian",
+            "da" to "danish", "fi" to "finnish", "el" to "greek", "cs" to "czech", "hu" to "hungarian",
+            "ro" to "romanian",
         )
     }
 }

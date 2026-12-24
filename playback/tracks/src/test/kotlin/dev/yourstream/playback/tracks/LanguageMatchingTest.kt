@@ -95,6 +95,8 @@ class LanguageDetectorTest {
     fun subtitleFileNamesAndContentAreEvidence() {
         assertEquals("ta", LanguageDetector.subtitleFileLanguage("Leo.2023.ta.srt"))
         assertEquals("en", LanguageDetector.subtitleFileLanguage("Leo.2023.eng.forced.srt"))
+        assertEquals("hi", LanguageDetector.subtitleFileLanguage("Movie.2023.hi.srt"), "standalone .hi.srt is Hindi")
+        assertEquals("en", LanguageDetector.subtitleFileLanguage("Movie.2023.en.hi.srt"), ".en.hi.srt treats hi as Hearing Impaired")
         assertEquals("ta", LanguageDetector.subtitleFileLanguage("Leo 2023 Tamil Subtitles.srt"))
         assertNull(LanguageDetector.subtitleFileLanguage("Leo.2023.1080p.srt"))
         assertEquals("en", LanguageDetector.subtitleFileLanguage("Leo.Tamil.English.srt"), "the suffix names the subtitle language")
@@ -105,6 +107,14 @@ class LanguageDetectorTest {
         val r = LanguageDetector.analyze(listOf(TrackCandidate("s0", TrackType.SUBTITLE, 0, "eng", origin = TrackOrigin.EXTERNAL, fileName = "Leo.eng.srt", contentLanguage = tamilText)))
         assertEquals("ta", r.single().language.code)
         assertEquals(LanguageSource.CONTENT, r.single().language.source)
+
+        // Untagged embedded subtitles use fileNameSubtitleLanguages in order.
+        val embeddedSubs = LanguageDetector.analyze(
+            listOf(TrackCandidate("s0", TrackType.SUBTITLE, 0, "und"), TrackCandidate("s1", TrackType.SUBTITLE, 1, "und")),
+            FileContext("Movie.Sub.Tam+Eng.mkv", fileNameSubtitleLanguages = listOf("ta", "en")),
+        )
+        assertEquals(listOf("ta", "en"), codes(embeddedSubs))
+        assertTrue(embeddedSubs.all { it.language.source == LanguageSource.FILE_NAME_ORDER })
     }
 
     companion object {
@@ -127,12 +137,21 @@ class SubtitleContentTest {
         val hindi = SubtitleContent.guess("1\n00:00:01,000 --> 00:00:02,000\nमैं तुम्हें कभी नहीं भूलूंगा, यह मेरा घर है और यहाँ कोई नहीं आ सकता")!!
         assertEquals("hi", hindi.code)
         assertTrue(hindi.confidence < 0.8, "Devanagari is shared with Marathi/Nepali: weaker")
+        val arabic = SubtitleContent.guess("WEBVTT\n\n00:01.000 --> 00:03.500\nمرحبا بكم في هذا المنزل الجميل جدا ولا يمكن لأحد الدخول هنا")!!
+        assertEquals("ar", arabic.code)
+        assertTrue(arabic.confidence >= 0.6, "Arabic passes content threshold: ${arabic.confidence}")
+        val cyrillic = SubtitleContent.guess("WEBVTT\n\n00:01.000 --> 00:03.500\nЯ никогда тебя не забуду, это мой дом и сюда никто не может войти")!!
+        assertEquals("ru", cyrillic.code)
+        assertTrue(cyrillic.confidence >= 0.6, "Cyrillic passes content threshold: ${cyrillic.confidence}")
         val english = SubtitleContent.guess(
             "1\n00:00:01,000 --> 00:00:02,000\nI don't know what you want from me.\n\n2\n00:00:03,000 --> 00:00:04,000\nThis is my house and you can't come in here, so go.",
         )
         assertEquals("en", english?.code)
         assertNull(SubtitleContent.guess("1\n00:00:01,000 --> 00:00:02,000\nNaan unnai eppovum marakka maatten, idhu en veedu, inga yaarum vara mudiyaadhu da"), "romanized Tamil stays unknown")
-        val ass = "[Script Info]\nTitle: x\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n" +
+        val ass = "[Script Info]\nTitle: x\n[Fonts]\nfontname: Arial.ttf\n" +
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz".repeat(5) + "\n" +
+            "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n" +
+            "Comment: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,English comment should be ignored completely by detector\n" +
             "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,నేను నిన్ను ఎప్పటికీ మర్చిపోను, ఇది నా ఇల్లు"
         assertEquals("te", SubtitleContent.guess(ass)?.code)
     }
@@ -233,6 +252,9 @@ class TrackSelectorTest {
         // An unknown-language pick is found again by its label.
         val byLabel = RememberedChoice(PreferenceScope.SERIES, 7, audio = TrackSignature(null, "original audio"))
         assertEquals("a1", pick(listOf(a(0, null, "Dub"), a(1, null, "Original Audio")), remembered = byLabel).audio.track?.id)
+        // Equal signature score tie-breaker picks the first matching track (lowest index).
+        val tied = RememberedChoice(PreferenceScope.SERIES, 7, audio = TrackSignature("en", null))
+        assertEquals("a0", pick(listOf(a(0, "eng"), a(1, "eng")), remembered = tied).audio.track?.id)
     }
 
     @Test

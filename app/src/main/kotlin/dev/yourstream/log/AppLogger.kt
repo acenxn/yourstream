@@ -39,7 +39,8 @@ class AppLogger @Inject constructor(private val diagnostics: AppDiagnostics) : L
     // OEM tools, bug reports) must never see a phone number, code or key. Release builds also
     // leave out stack traces (their exception messages can carry URLs or ids).
     override fun d(tag: String, message: String) {
-        if (BuildConfig.DEBUG) Log.d(PREFIX + tag, forLogcat(message, null, debug = true))
+        if (!BuildConfig.DEBUG) return
+        Log.d(PREFIX + tag, forLogcat(message, null, debug = true))
         record("D", tag, message, null)
     }
 

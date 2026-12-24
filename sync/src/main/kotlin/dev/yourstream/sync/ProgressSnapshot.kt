@@ -65,6 +65,16 @@ object ProgressMerge {
         return byId.values.sortedByDescending { it.at }.take(MAX_RECORDS)
     }
 
-    /** Whether applying [incoming] would change a local state last written at [localAt]. */
-    fun shouldApply(incoming: ProgressRecord, localAt: Long?): Boolean = localAt == null || incoming.at > localAt
+    /** Whether applying [incoming] would change a local state (same tie-breaker as [newer]). */
+    fun shouldApply(
+        incoming: ProgressRecord,
+        localAt: Long?,
+        localCompleted: Boolean = incoming.completed,
+        localPositionMs: Long = incoming.positionMs,
+    ): Boolean = when {
+        localAt == null -> true
+        incoming.at != localAt -> incoming.at > localAt
+        incoming.completed != localCompleted -> incoming.completed
+        else -> incoming.positionMs > localPositionMs
+    }
 }

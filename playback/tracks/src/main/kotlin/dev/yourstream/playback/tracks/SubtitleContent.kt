@@ -15,9 +15,17 @@ data class ContentLanguage(val code: String, val confidence: Double)
 object SubtitleContent {
 
     fun guess(text: String): ContentLanguage? {
+        var inSkippedSection = false
         val lines = text.lineSequence()
             .map { it.trim() }
-            .filter { it.isNotEmpty() && !TIMING.matches(it) && !it.all { c -> c.isDigit() } }
+            .filter { line ->
+                if (line.startsWith("[") && line.endsWith("]")) {
+                    inSkippedSection = line.equals("[Fonts]", ignoreCase = true) || line.equals("[Graphics]", ignoreCase = true)
+                    return@filter false
+                }
+                if (inSkippedSection) return@filter false
+                line.isNotEmpty() && !TIMING.matches(line) && !line.all { c -> c.isDigit() }
+            }
             // ASS/SSA: the text is the 10th field of a Dialogue line.
             .map { if (it.startsWith("Dialogue:")) it.split(",", limit = 10).getOrElse(9) { "" } else it }
             .map { TAGS.replace(it, " ") }
@@ -50,7 +58,10 @@ object SubtitleContent {
         return null
     }
 
-    private val TIMING = Regex("""^\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}\s*-->.*$|^WEBVTT.*$|^\[.*]$|^(Style|Format|Title|ScriptType|PlayRes[XY]):.*$""")
+    private val TIMING = Regex(
+        """^(?:\d{1,2}:)?\d{2}:\d{2}[,.]\d{1,3}\s*-->.*$|^WEBVTT.*$|^\[.*]$|^(Comment|Style|Format|Title|ScriptType|PlayRes[XY]):.*$""",
+        RegexOption.IGNORE_CASE,
+    )
     private val TAGS = Regex("""<[^>]+>|\{[^}]*}|\\[Nnh]""")
     private val WORD = Regex("[a-z']+")
     private val ENGLISH = setOf(
@@ -76,7 +87,7 @@ object SubtitleContent {
         // Shared scripts: the most common language, with a weaker confidence.
         UnicodeScript.DEVANAGARI to ("hi" to 0.65), // also Marathi, Nepali, Sanskrit, Bhojpuri
         UnicodeScript.BENGALI to ("bn" to 0.7),     // also Assamese
-        UnicodeScript.ARABIC to ("ar" to 0.55),     // also Urdu, Persian
-        UnicodeScript.CYRILLIC to ("ru" to 0.55),   // also Ukrainian, Bulgarian …
+        UnicodeScript.ARABIC to ("ar" to 0.65),     // also Urdu, Persian
+        UnicodeScript.CYRILLIC to ("ru" to 0.65),   // also Ukrainian, Bulgarian …
     )
 }

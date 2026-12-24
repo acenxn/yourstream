@@ -96,7 +96,7 @@ class SourcesViewModel @Inject constructor(
                 SourceRow(c.id, c.title, s?.enabled == true, s?.mediaCount, s?.progress != null, s?.lastError)
             }
             // Selected sources Telegram did not list (yet): keep them visible and switchable.
-            val extra = statuses.filter { s -> s.enabled && list.chats.none { it.id == s.chatId } }
+            val extra = statuses.filter { s -> s.enabled && !dev.yourstream.media.api.LocalSourceIds.isLocal(s.chatId) && list.chats.none { it.id == s.chatId } }
                 .map { SourceRow(it.chatId, it.title, true, it.mediaCount, it.progress != null, it.lastError) }
             val rows = (fromTelegram + extra).sortedByDescending { it.enabled }
             return if (rows.isEmpty()) UiState.Empty(EmptyKind.NO_CHATS) else UiState.Content(rows)

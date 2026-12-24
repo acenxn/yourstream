@@ -57,7 +57,7 @@ class TmdbProvider(
     private val client: HttpClient,
     /** Read on every request, so a key entered in Settings applies at once. */
     private val configSource: () -> TmdbConfig,
-    clock: Clock = Clock.System,
+    private val clock: Clock = Clock.System,
 ) : MetadataProvider, dev.yourstream.metadata.api.TitleDetailsProvider {
     constructor(client: HttpClient, config: TmdbConfig, clock: Clock = Clock.System) : this(client, { config }, clock)
 
@@ -101,6 +101,8 @@ class TmdbProvider(
 
     private val limiter = RateLimiter(permits = 20, perMillis = 1_000, clock = clock)
 
+    private fun isValidNumericId(id: String): Boolean = id.isNotEmpty() && id.all(Char::isDigit)
+
     private suspend fun <T> get(path: String, serializer: KSerializer<T>, block: HttpRequestBuilder.() -> Unit = {}): AppResult<T> {
         if (!isConfigured) return AppResult.Err(AppError.NotConfigured("TMDB API key missing"))
         limiter.acquire()
@@ -132,8 +134,9 @@ class TmdbProvider(
         return AppResult.Ok(all)
     }
 
-    override suspend fun movie(id: String, language: String?): AppResult<MovieMetadata> =
-        get("/movie/$id", TmdbMovie.serializer()) {
+    override suspend fun movie(id: String, language: String?): AppResult<MovieMetadata> {
+        if (!isValidNumericId(id)) return AppResult.Err(AppError.InvalidInput("TMDB_ID", "Invalid TMDB movie id"))
+        return get("/movie/$id", TmdbMovie.serializer()) {
             parameter("append_to_response", "credits")
             language?.let { parameter("language", it) }
         }.map { m ->
@@ -155,9 +158,11 @@ class TmdbProvider(
                 directors = m.credits?.crew.orEmpty().filter { it.job == "Director" }.map { it.name },
             )
         }
+    }
 
-    override suspend fun series(id: String, language: String?): AppResult<SeriesMetadata> =
-        get("/tv/$id", TmdbTv.serializer()) {
+    override suspend fun series(id: String, language: String?): AppResult<SeriesMetadata> {
+        if (!isValidNumericId(id)) return AppResult.Err(AppError.InvalidInput("TMDB_ID", "Invalid TMDB series id"))
+        return get("/tv/$id", TmdbTv.serializer()) {
             parameter("append_to_response", "credits,external_ids")
             language?.let { parameter("language", it) }
         }.map { t ->
@@ -178,43 +183,72 @@ class TmdbProvider(
                 seasons = t.seasons.map { SeasonSummary(it.seasonNumber, it.name, it.episodeCount, it.airDate, image(it.posterPath, POSTER)) },
             )
         }
+    }
 
-    override suspend fun season(seriesId: String, seasonNumber: Int, language: String?): AppResult<SeasonMetadata> =
-        get("/tv/$seriesId/season/$seasonNumber", TmdbSeason.serializer()) { language?.let { parameter("language", it) } }.map { s ->
+    override suspend fun season(seriesId: String, seasonNumber: Int, language: String?): AppResult<SeasonMetadata> {
+        if (!isValidNumericId(seriesId)) return AppResult.Err(AppError.InvalidInput("TMDB_ID", "Invalid TMDB series id"))
+        return get("/tv/$seriesId/season/$seasonNumber", TmdbSeason.serializer()) { language?.let { parameter("language", it) } }.map { s ->
             val ref = MetadataRef(ID, MetadataType.SERIES, seriesId)
             SeasonMetadata(ref, s.seasonNumber, s.name, s.overview?.ifBlank { null }, image(s.posterPath, POSTER), s.airDate, s.episodes.map { it.toModel(ref) })
         }
+    }
 
-    override suspend fun episode(seriesId: String, seasonNumber: Int, episodeNumber: Int, language: String?): AppResult<EpisodeMetadata> =
-        get("/tv/$seriesId/season/$seasonNumber/episode/$episodeNumber", TmdbEpisode.serializer()) { language?.let { parameter("language", it) } }
+    override suspend fun episode(seriesId: String, seasonNumber: Int, episodeNumber: Int, language: String?): AppResult<EpisodeMetadata> {
+        if (!isValidNumericId(seriesId)) return AppResult.Err(AppError.InvalidInput("TMDB_ID", "Invalid TMDB series id"))
+        return get("/tv/$seriesId/season/$seasonNumber/episode/$episodeNumber", TmdbEpisode.serializer()) { language?.let { parameter("language", it) } }
             .map { it.toModel(MetadataRef(ID, MetadataType.SERIES, seriesId)) }
+    }
 
-    override suspend fun findByImdbId(imdbId: String, type: MetadataType): AppResult<MetadataRef> =
-        when (val r = get("/find/$imdbId", TmdbFind.serializer()) { parameter("external_source", "imdb_id") }) {
+    override suspend fun findByImdbId(imdbId: String, type: MetadataType): AppResult<MetadataRef> {
+        if (!IMDB_ID.matches(imdbId)) return AppResult.Err(AppError.InvalidInput("IMDB_ID", "Invalid IMDb id"))
+        return when (val r = get("/find/$imdbId", TmdbFind.serializer()) { parameter("external_source", "imdb_id") }) {
             is AppResult.Err -> r
             is AppResult.Ok -> {
                 val hit = if (type == MetadataType.MOVIE) r.value.movies.firstOrNull() else r.value.tv.firstOrNull()
                 hit?.let { AppResult.Ok(MetadataRef(ID, type, it.id.toString(), imdbId)) } ?: AppResult.Err(AppError.NotFound(imdbId))
             }
         }
+    }
 
     // ------------------------------------------------------------------ title pages
 
+    private data class CachedDetails(val value: dev.yourstream.metadata.api.TitleDetails, val cachedAt: Long)
+
     /** Recent title pages, so going back and forth does not ask TMDB again. */
-    private val detailsCache = object : LinkedHashMap<String, dev.yourstream.metadata.api.TitleDetails>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, dev.yourstream.metadata.api.TitleDetails>?) = size > DETAILS_CACHE
+    private val detailsCache = object : LinkedHashMap<String, CachedDetails>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedDetails>?) = size > DETAILS_CACHE
     }
 
     /** IMDb id → TMDB id, so a title seen before (the hero carousel, a revisit) needs no lookup. */
-    private val tmdbIds = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val tmdbIds = object : LinkedHashMap<String, String>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > MAX_TMDB_IDS
+    }
 
     override suspend fun details(type: MetadataType, imdbId: String?, tmdbId: String?, language: String?, region: String?): AppResult<dev.yourstream.metadata.api.TitleDetails> {
-        val id = tmdbId?.removePrefix("tmdb:")?.takeIf { it.isNotBlank() }
-            ?: imdbId?.let { imdb -> tmdbIds["$type:$imdb"] }
-            ?: imdbId?.let { imdb -> when (val r = findByImdbId(imdb, type)) { is AppResult.Ok -> r.value.id.also { tmdbIds["$type:$imdb"] = it }; is AppResult.Err -> return r } }
-            ?: return AppResult.Err(AppError.NotFound("no id"))
+        val rawTmdb = tmdbId?.removePrefix("tmdb:")?.takeIf { it.isNotBlank() }
+        val id = when {
+            rawTmdb != null -> {
+                if (!isValidNumericId(rawTmdb)) return AppResult.Err(AppError.InvalidInput("TMDB_ID", "Invalid TMDB id"))
+                rawTmdb
+            }
+            imdbId != null -> synchronized(tmdbIds) { tmdbIds["$type:$imdbId"] }
+                ?: when (val r = findByImdbId(imdbId, type)) {
+                    is AppResult.Ok -> r.value.id.also { resolved -> synchronized(tmdbIds) { tmdbIds["$type:$imdbId"] = resolved } }
+                    is AppResult.Err -> return r
+                }
+            else -> return AppResult.Err(AppError.NotFound("no id"))
+        }
+        if (!isValidNumericId(id)) return AppResult.Err(AppError.InvalidInput("TMDB_ID", "Invalid TMDB id"))
         val key = "$type:$id:$language:$region"
-        synchronized(detailsCache) { detailsCache[key] }?.let { return AppResult.Ok(it) }
+        val now = clock.nowMillis()
+        synchronized(detailsCache) {
+            val hit = detailsCache[key]
+            if (hit != null && now - hit.cachedAt < DETAILS_TTL_MS) hit.value
+            else {
+                if (hit != null) detailsCache.remove(key)
+                null
+            }
+        }?.let { return AppResult.Ok(it) }
         val movie = type == MetadataType.MOVIE
         val lang = language?.substringBefore('-')
         return get(if (movie) "/movie/$id" else "/tv/$id", TmdbDetails.serializer()) {
@@ -223,7 +257,7 @@ class TmdbProvider(
             // Logos and videos in the user's language, English, and without text.
             parameter("include_image_language", listOfNotNull(lang, "en", "null").distinct().joinToString(","))
             parameter("include_video_language", listOfNotNull(lang, "en", "null").distinct().joinToString(","))
-        }.map { d -> toDetails(d, type, imdbId, lang, region).also { synchronized(detailsCache) { detailsCache[key] = it } } }
+        }.map { d -> toDetails(d, type, imdbId, lang, region).also { synchronized(detailsCache) { detailsCache[key] = CachedDetails(it, clock.nowMillis()) } } }
     }
 
     internal fun toDetails(d: TmdbDetails, type: MetadataType, imdbId: String?, lang: String?, region: String?): dev.yourstream.metadata.api.TitleDetails {
@@ -319,6 +353,9 @@ class TmdbProvider(
         private const val MAX_COMPANIES = 6
         private const val MAX_SIMILAR = 20
         private const val DETAILS_CACHE = 30
+        private const val MAX_TMDB_IDS = 500
+        private const val DETAILS_TTL_MS = 6L * 60 * 60 * 1000
+        private val IMDB_ID = Regex("^tt\\d+$")
         private val VIDEO_ORDER = listOf("Trailer", "Teaser", "Clip", "Featurette", "Behind the Scenes")
         private val WRITER_JOBS = setOf("Writer", "Screenplay", "Story", "Novel", "Author", "Teleplay")
     }

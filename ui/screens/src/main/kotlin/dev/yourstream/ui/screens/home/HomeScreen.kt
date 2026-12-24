@@ -51,13 +51,13 @@ import dev.yourstream.ui.screens.tileCard
 /** Paged rows of Home; collected by the route, passed in so the screen stays testable. */
 class HomeRows(
     val recentlyAdded: LazyPagingItems<Tile>,
-    val series: LazyPagingItems<Tile>,
+    val series: LazyPagingItems<Tile>? = null,
 )
 
 @Composable
 fun HomeRoute(onOpen: (OpenTarget) -> Unit, onSeeAll: (HomeSection) -> Unit, onSignIn: () -> Unit, onChooseSources: () -> Unit, vm: HomeViewModel = hiltViewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
-    val rows = HomeRows(vm.recentlyAdded.collectAsLazyPagingItems(), vm.series.collectAsLazyPagingItems())
+    val rows = HomeRows(vm.recentlyAdded.collectAsLazyPagingItems())
     HomeScreen(state, rows, vm::onAction, onOpen, onSeeAll, onSignIn, onChooseSources)
 }
 
@@ -147,7 +147,7 @@ private fun HomeContent(
     ) {
         state.banner?.let { b -> item(key = "banner") { Banner(b, onSignIn, onChooseSources) } }
         // Settings → Layout → Home layout → Hero catalogs: a carousel from them, else the library hero.
-        if (shown.hero && state.heroSlides.isNotEmpty()) item(key = "hero-carousel") { HeroCarousel(state.heroSlides, onOpen) }
+        if (shown.hero && state.heroSlides.isNotEmpty()) item(key = "hero-carousel") { HeroCarousel(state.heroSlides, onOpen, primaryFocus = heroFocus) }
         // Still asking the hero catalogs: keep their space empty rather than flash the library hero.
         else if (shown.hero && state.heroLoading) item(key = "hero-carousel") { HeroCarouselPlaceholder() }
         else if (shown.hero) item(key = "hero") {
@@ -175,7 +175,8 @@ private fun HomeContent(
         }
     }
     // Remote users start on the hero's main button.
-    LaunchedEffect(state.hero is UiState.Content) { if (state.hero is UiState.Content) runCatching { heroFocus.requestFocus() } }
+    val hasHero = shown.hero && (state.heroSlides.isNotEmpty() || state.hero is UiState.Content)
+    LaunchedEffect(hasHero) { if (hasHero) runCatching { heroFocus.requestFocus() } }
 }
 
 @Composable

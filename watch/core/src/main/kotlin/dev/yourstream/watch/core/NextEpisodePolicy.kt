@@ -25,13 +25,16 @@ object NextEpisodePolicy {
         val latest = ordered.filter { it.started }.maxWithOrNull(RECENCY)
         if (latest != null && latest.isSpecial && !latest.completed && latest.available) return resume(latest, NextReason.IN_PROGRESS, latest)
 
-        val anchor = regular.filter { it.started }.maxWithOrNull(RECENCY)
-            ?: return first(regular.ifEmpty { ordered }, NextReason.NOT_STARTED, null)
+        val pool = regular.ifEmpty { ordered }
+        val anchor = pool.filter { it.started }.maxWithOrNull(RECENCY)
+            ?: return first(pool, NextReason.NOT_STARTED, null)
 
         if (!anchor.completed && anchor.available) return resume(anchor, NextReason.IN_PROGRESS, anchor)
 
-        val after = regular.drop(regular.indexOf(anchor) + 1)
+        val anchorIdx = pool.indexOf(anchor)
+        val after = pool.drop(anchorIdx + 1)
         val skipped = mutableListOf<EpisodeProgress>()
+        if (!anchor.completed && !anchor.available) skipped += anchor
         for (e in after) {
             if (e.completed) continue
             if (!e.available) { skipped += e; continue }
@@ -46,11 +49,15 @@ object NextEpisodePolicy {
         // Everything after the anchor is finished. A re-watched anchor (finished more than once)
         // means a re-watch is under way: continue it with the next episode not seen since.
         if (anchor.playCount >= 2) {
-            after.firstOrNull { it.available && (it.lastWatchedAt ?: 0) < (anchor.lastWatchedAt ?: 0) }?.let {
-                return NextEpisodeDecision(NextAction.START, NextReason.REWATCH, it, anchor, skipped)
+            val rewatchSkipped = mutableListOf<EpisodeProgress>()
+            for (e in after) {
+                if ((e.lastWatchedAt ?: 0) >= (anchor.lastWatchedAt ?: 0)) continue
+                if (!e.available) { rewatchSkipped += e; continue }
+                return NextEpisodeDecision(NextAction.START, NextReason.REWATCH, e, anchor, (skipped + rewatchSkipped).distinct())
             }
+            for (e in rewatchSkipped) if (e !in skipped) skipped += e
         }
-        regular.firstOrNull { !it.completed && it.available }?.let { return resume(it, NextReason.EARLIER_GAP, anchor) }
+        pool.take(anchorIdx).firstOrNull { !it.completed && it.available }?.let { return resume(it, NextReason.EARLIER_GAP, anchor, skipped) }
         return NextEpisodeDecision(NextAction.NONE, NextReason.SERIES_FINISHED, null, anchor, skipped)
     }
 
@@ -59,7 +66,7 @@ object NextEpisodePolicy {
 
     private fun first(list: List<EpisodeProgress>, reason: NextReason, anchor: EpisodeProgress?): NextEpisodeDecision {
         val skipped = list.takeWhile { !it.available }
-        val e = list.firstOrNull { it.available } ?: return NextEpisodeDecision(NextAction.NONE, NextReason.NO_EPISODES, null, anchor)
+        val e = list.firstOrNull { it.available } ?: return NextEpisodeDecision(NextAction.NONE, NextReason.NO_EPISODES, null, anchor, skipped)
         return NextEpisodeDecision(NextAction.START, reason, e, anchor, skipped)
     }
 

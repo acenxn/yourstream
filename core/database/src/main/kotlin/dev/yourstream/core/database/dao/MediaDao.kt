@@ -75,7 +75,7 @@ interface MediaDao {
 
     @Query(
         "UPDATE media SET download_state = :state, downloaded_bytes = :bytes, local_path = :path " +
-            "WHERE file_id = :fileId AND (download_state != :state OR downloaded_bytes != :bytes)",
+            "WHERE file_id = :fileId AND (download_state != :state OR downloaded_bytes != :bytes OR local_path IS NOT :path)",
     )
     suspend fun updateDownload(fileId: Int, state: String, bytes: Long, path: String?): Int
 

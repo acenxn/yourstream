@@ -8,24 +8,33 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
@@ -47,10 +56,20 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -82,6 +101,9 @@ import dev.yourstream.playback.torrent.TorrentStats
 import dev.yourstream.playback.torrent.TorrentStream
 import dev.yourstream.playback.torrent.TorrentUri
 import dev.yourstream.ui.core.AppIcons
+import dev.yourstream.ui.core.LocalWindowLayout
+import dev.yourstream.ui.core.WindowLayout
+import dev.yourstream.ui.core.focusHighlight
 import dev.yourstream.ui.screens.R
 import dev.yourstream.ui.screens.navigation.StreamPlayerRoute
 import dev.yourstream.ui.screens.player.ImmersiveMode
@@ -95,6 +117,10 @@ import dev.yourstream.ui.screens.player.label
 import dev.yourstream.ui.screens.player.playerGestures
 import dev.yourstream.ui.screens.timeLabel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -102,9 +128,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import java.util.Locale
 import javax.inject.Inject
 
 /** One selectable audio or subtitle track of the stream. */
@@ -152,8 +180,24 @@ class StreamPlayerViewModel @Inject constructor(
     private val _state = MutableStateFlow(StreamPlayerState(torrent = if (isTorrent) TorrentStats() else null))
     val state: StateFlow<StreamPlayerState> = _state.asStateFlow()
     private var torrent: TorrentStream? = null
+    private var torrentJob: Job? = null
+    private val progressOps = Channel<suspend () -> Unit>(Channel.UNLIMITED)
 
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                for (op in progressOps) {
+                    withContext(NonCancellable) { runCatching { op() } }
+                }
+            } finally {
+                withContext(NonCancellable) {
+                    while (true) {
+                        val op = progressOps.tryReceive().getOrNull() ?: break
+                        runCatching { op() }
+                    }
+                }
+            }
+        }
         player.addListener(object : Player.Listener {
             override fun onEvents(p: Player, events: Player.Events) = publish()
             override fun onPlayerError(error: PlaybackException) { _state.update { it.copy(error = describe(error)) } }
@@ -174,18 +218,27 @@ class StreamPlayerViewModel @Inject constructor(
     }
 
     /** Peers send the file list, then the player starts reading the file while it downloads. */
-    private fun startTorrent() = viewModelScope.launch {
-        _state.update { it.copy(error = null, torrent = TorrentStats()) }
-        try {
-            val request = TorrentRequest(route.infoHash!!, route.fileIdx.takeIf { it >= 0 }, route.sources.lines().filter { it.isNotBlank() }, route.fileName)
-            val s = torrents.open(request) { st -> _state.update { it.copy(torrent = st) } }
-            torrent = s
-            launch { s.stats.collect { st -> _state.update { it.copy(torrent = st) } } }
-            start(MediaItem.fromUri(TorrentUri.of(s.key, s.fileName)))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            _state.update { it.copy(error = e.message ?: "the torrent could not be started") }
+    private fun startTorrent() {
+        torrentJob?.cancel()
+        torrent?.let { old -> torrent = null; torrents.close(old) }
+        torrentJob = viewModelScope.launch {
+            _state.update { it.copy(error = null, torrent = TorrentStats()) }
+            try {
+                val request = TorrentRequest(route.infoHash!!, route.fileIdx.takeIf { it >= 0 }, route.sources.lines().filter { it.isNotBlank() }, route.fileName)
+                val s = torrents.open(request) { st -> _state.update { it.copy(torrent = st) } }
+                if (!isActive) {
+                    torrents.close(s)
+                    return@launch
+                }
+                torrent?.let(torrents::close)
+                torrent = s
+                launch { s.stats.collect { st -> _state.update { it.copy(torrent = st) } } }
+                start(MediaItem.fromUri(TorrentUri.of(s.key, s.fileName)))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _state.update { it.copy(error = e.message ?: "the torrent could not be started") }
+            }
         }
     }
 
@@ -206,17 +259,14 @@ class StreamPlayerViewModel @Inject constructor(
         if (!played) return
         val position = player.currentPosition
         val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L
-        // Outlives the screen: the last save happens as the player closes.
-        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-            runCatching { progress.save(key, route.title, route.subtitle, position, duration) }
-        }
+        progressOps.trySend { progress.save(key, route.title, route.subtitle, position, duration) }
     }
 
     /** "Start over": back to 0, and the remembered position is forgotten. */
     fun startOver() {
         player.seekTo(0)
         _state.update { it.copy(resumedFromMs = null) }
-        route.progressKey?.let { key -> kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch { runCatching { progress.clear(key) } } }
+        route.progressKey?.let { key -> progressOps.trySend { progress.clear(key) } }
     }
 
     fun dismissResume() = _state.update { it.copy(resumedFromMs = null) }
@@ -233,16 +283,26 @@ class StreamPlayerViewModel @Inject constructor(
 
     private fun publish() {
         val t = player.currentTracks
-        _state.value = _state.value.copy(
-            playing = player.isPlaying,
-            buffering = player.playbackState == Player.STATE_BUFFERING || player.playbackState == Player.STATE_IDLE && _state.value.error == null,
-            positionMs = player.currentPosition.coerceAtLeast(0),
-            durationMs = player.duration.takeIf { it != C.TIME_UNSET }?.coerceAtLeast(0) ?: 0,
-            bufferedMs = player.bufferedPosition,
-            speed = player.playbackParameters.speed,
-            audio = tracks(t, C.TRACK_TYPE_AUDIO),
-            subtitles = tracks(t, C.TRACK_TYPE_TEXT),
-        )
+        val playing = player.isPlaying
+        val playbackState = player.playbackState
+        val positionMs = player.currentPosition.coerceAtLeast(0)
+        val durationMs = player.duration.takeIf { it != C.TIME_UNSET }?.coerceAtLeast(0) ?: 0
+        val bufferedMs = player.bufferedPosition
+        val speed = player.playbackParameters.speed
+        val audio = tracks(t, C.TRACK_TYPE_AUDIO)
+        val subtitles = tracks(t, C.TRACK_TYPE_TEXT)
+        _state.update { current ->
+            current.copy(
+                playing = playing,
+                buffering = playbackState == Player.STATE_BUFFERING || (playbackState == Player.STATE_IDLE && current.error == null),
+                positionMs = positionMs,
+                durationMs = durationMs,
+                bufferedMs = bufferedMs,
+                speed = speed,
+                audio = audio,
+                subtitles = subtitles,
+            )
+        }
     }
 
     private fun tracks(t: Tracks, type: Int): List<StreamTrack> = buildList {
@@ -252,7 +312,7 @@ class StreamPlayerViewModel @Inject constructor(
                 if (!g.isTrackSupported(ti)) continue
                 val f = g.getTrackFormat(ti)
                 val name = listOfNotNull(
-                    f.label, f.language?.let { java.util.Locale(it).displayLanguage.takeIf(String::isNotBlank) },
+                    f.label, f.language?.let { Locale(it).displayLanguage.takeIf(String::isNotBlank) },
                     f.channelCount.takeIf { it > 0 && type == C.TRACK_TYPE_AUDIO }?.let { "${it}ch" },
                 ).distinct().joinToString(" · ").ifEmpty { "Track ${size + 1}" }
                 add(StreamTrack(gi, ti, name, g.isTrackSelected(ti)))
@@ -276,7 +336,10 @@ class StreamPlayerViewModel @Inject constructor(
         if (track == null) {
             params.setTrackTypeDisabled(type, true)
         } else {
-            val group = player.currentTracks.groups[track.groupIndex].mediaTrackGroup
+            val groups = player.currentTracks.groups
+            if (track.groupIndex !in groups.indices) return
+            val group = groups[track.groupIndex].mediaTrackGroup
+            if (track.trackIndex !in 0 until group.length) return
             params.setTrackTypeDisabled(type, false).setOverrideForType(TrackSelectionOverride(group, track.trackIndex))
         }
         player.trackSelectionParameters = params.build()
@@ -284,9 +347,11 @@ class StreamPlayerViewModel @Inject constructor(
 
     override fun onCleared() {
         saveProgress()
+        progressOps.close()
+        torrentJob?.cancel()
         active.detach(player) // before release: the media session lets go of it first
         player.release()
-        torrent?.let(torrents::close)
+        torrent?.let { torrents.close(it); torrent = null }
     }
 }
 
@@ -296,11 +361,12 @@ private val SPEEDS = listOf(1f, 1.25f, 1.5f, 2f, 0.5f, 0.75f)
 fun StreamPlayerDestination(onBack: () -> Unit, vm: StreamPlayerViewModel = hiltViewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
     val settings = dev.yourstream.ui.screens.settings.LocalAppSettings.current
+    val tv = LocalWindowLayout.current == WindowLayout.TV
     val step = settings.seekMs
     var landscape by rememberSaveable { mutableStateOf(settings.playerLandscape) }
     var fit by rememberSaveable { mutableStateOf(settings.defaultFit) }
     ImmersiveMode()
-    Orientation(landscape)
+    if (!tv) Orientation(landscape)
     RestoreBrightnessOnExit()
     // As in the library player: leaving pauses unless background playback is on.
     val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -320,13 +386,27 @@ fun StreamPlayerDestination(onBack: () -> Unit, vm: StreamPlayerViewModel = hilt
     var locked by rememberSaveable { mutableStateOf(false) }
     var swipeFrom by remember { mutableStateOf<Long?>(null) }
     var swipeTo by remember { mutableStateOf<Long?>(null) }
+    val rootFocus = remember { FocusRequester() }
+    val playFocus = remember { FocusRequester() }
     val prefs: dev.yourstream.ui.screens.settings.AppPreferencesViewModel = hiltViewModel()
     val inPip by dev.yourstream.ui.screens.player.inPictureInPicture()
     val fitLabel = fit.label()
     val first = remember { mutableStateOf(true) }
     LaunchedEffect(fit) { if (first.value) first.value = false else hint = PlayerHint(AppIcons.AspectRatio, fitLabel) }
-    LaunchedEffect(controls, poke, state.playing, tracks) { if (controls && state.playing && !tracks) { delay(3_000); controls = false } }
-    BackHandler { if (locked) Unit else if (tracks) tracks = false else onBack() }
+    val a11y = LocalAccessibilityManager.current
+    val hideAfter = remember(a11y) { a11y?.calculateRecommendedTimeoutMillis(3_000, containsIcons = true, containsText = true, containsControls = true) ?: 3_000L }
+    LaunchedEffect(controls, poke, state.playing, tracks, hideAfter) { if (controls && state.playing && !tracks) { delay(hideAfter); controls = false } }
+    LaunchedEffect(controls, tracks, state.error == null) {
+        if (!tracks && state.error == null) runCatching { if (controls) playFocus.requestFocus() else rootFocus.requestFocus() }
+    }
+    BackHandler {
+        when {
+            locked -> Unit
+            tracks -> tracks = false
+            tv && controls && state.playing -> controls = false
+            else -> onBack()
+        }
+    }
 
     val context = LocalActivity.current ?: LocalContext.current
     val brightness = stringResource(R.string.player_brightness)
@@ -334,7 +414,49 @@ fun StreamPlayerDestination(onBack: () -> Unit, vm: StreamPlayerViewModel = hilt
     val hold = stringResource(R.string.player_speed_hold)
     fun show() { controls = true; poke++ }
 
-    Box(Modifier.fillMaxSize().background(Color.Black).testTag("stream-player")) {
+    val insets = WindowInsets.displayCutout.union(WindowInsets.navigationBars).union(WindowInsets.statusBars).asPaddingValues()
+    val direction = LocalLayoutDirection.current
+    val sideInset = maxOf(insets.calculateLeftPadding(direction), insets.calculateRightPadding(direction))
+    val topInset = if (tv) 0.dp else insets.calculateTopPadding()
+    val bottomInset = if (tv) 0.dp else insets.calculateBottomPadding()
+
+    Box(
+        Modifier.fillMaxSize().background(Color.Black).testTag("stream-player")
+            .onPreviewKeyEvent { e ->
+                if (locked) {
+                    return@onPreviewKeyEvent when (e.key) {
+                        Key.MediaPlayPause, Key.Spacebar, Key.MediaPlay, Key.MediaPause,
+                        Key.MediaFastForward, Key.MediaRewind,
+                        Key.DirectionLeft, Key.DirectionRight, Key.DirectionUp, Key.DirectionDown,
+                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.Menu, Key.Info -> true
+                        else -> false
+                    }
+                }
+                if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (controls) poke++
+                when (e.key) {
+                    Key.MediaPlayPause, Key.Spacebar -> { vm.toggle(); show(); true }
+                    Key.MediaPlay -> { if (!state.playing) vm.toggle(); true }
+                    Key.MediaPause -> { vm.player.pause(); show(); true }
+                    Key.MediaFastForward -> { vm.seekBy(step); show(); true }
+                    Key.MediaRewind -> { vm.seekBy(-step); show(); true }
+                    else -> false
+                }
+            }
+            .onKeyEvent { e ->
+                if (locked) return@onKeyEvent true
+                if (controls || e.type != KeyEventType.KeyDown) return@onKeyEvent false
+                when (e.key) {
+                    Key.DirectionLeft -> { vm.seekBy(-step); true }
+                    Key.DirectionRight -> { vm.seekBy(step); true }
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { vm.toggle(); show(); true }
+                    Key.DirectionUp, Key.DirectionDown, Key.Menu, Key.Info -> { show(); true }
+                    else -> false
+                }
+            }
+            .focusRequester(rootFocus)
+            .focusable(),
+    ) {
         PlayerSurface(vm.player, state.playing, fit)
         if (inPip) return@Box
         if (locked) {
@@ -382,7 +504,7 @@ fun StreamPlayerDestination(onBack: () -> Unit, vm: StreamPlayerViewModel = hilt
         }
         // Reopened where the user stopped (same title and episode): say so, with a way back to 0.
         state.resumedFromMs?.let { r ->
-            dev.yourstream.ui.screens.player.ResumeChip(r, vm::startOver, vm::dismissResume, Modifier.align(Alignment.TopStart).padding(start = 16.dp, top = 80.dp))
+            dev.yourstream.ui.screens.player.ResumeChip(r, vm::startOver, vm::dismissResume, Modifier.align(Alignment.TopStart).padding(start = 16.dp + sideInset, top = 80.dp + topInset))
         }
 
         AnimatedVisibility(controls && state.error == null, enter = fadeIn(tween(150)), exit = fadeOut(tween(150)), modifier = Modifier.fillMaxSize()) {
@@ -391,22 +513,27 @@ fun StreamPlayerDestination(onBack: () -> Unit, vm: StreamPlayerViewModel = hilt
                 Row(
                     Modifier.align(Alignment.TopCenter).fillMaxWidth()
                         .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent)))
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                        .padding(start = 12.dp + sideInset, end = 12.dp + sideInset, top = 12.dp + topInset, bottom = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.player_back), tint = Color.White) }
+                    if (!tv) {
+                        IconButton(onClick = onBack, modifier = Modifier.focusHighlight()) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.player_back), tint = Color.White) }
+                    }
                     Column(Modifier.weight(1f).padding(start = 4.dp)) {
                         Text(vm.route.title, color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         vm.route.subtitle?.let { Text(it, color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodyMedium, maxLines = 1) }
                     }
-                    dev.yourstream.ui.screens.player.LockButton { locked = true; tracks = false }
-                    TopIcon(AppIcons.ScreenRotation, stringResource(R.string.player_rotate)) { landscape = !landscape; show() }
+                    if (!tv) {
+                        dev.yourstream.ui.screens.player.LockButton { locked = true; tracks = false }
+                        TopIcon(AppIcons.ScreenRotation, stringResource(R.string.player_rotate)) { landscape = !landscape; show() }
+                    }
                 }
                 // Centre: back 10 s, play/pause, forward 10 s.
                 Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(32.dp), verticalAlignment = Alignment.CenterVertically) {
                     RoundIcon(AppIcons.FastRewind, stringResource(R.string.player_rewind), 56.dp) { vm.seekBy(-step); show() }
                     FilledIconButton(
-                        onClick = { vm.toggle(); show() }, modifier = Modifier.size(80.dp).testTag("stream-play"),
+                        onClick = { vm.toggle(); show() },
+                        modifier = Modifier.size(80.dp).focusRequester(playFocus).focusHighlight(MaterialTheme.shapes.extraLarge).testTag("stream-play"),
                         colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.White, contentColor = Color.Black),
                     ) { Icon(if (state.playing) AppIcons.Pause else Icons.Filled.PlayArrow, stringResource(if (state.playing) R.string.player_pause else R.string.player_play), Modifier.size(40.dp)) }
                     RoundIcon(AppIcons.FastForward, stringResource(R.string.player_forward), 56.dp) { vm.seekBy(step); show() }
@@ -415,7 +542,7 @@ fun StreamPlayerDestination(onBack: () -> Unit, vm: StreamPlayerViewModel = hilt
                 Column(
                     Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                         .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f))))
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                        .padding(start = 20.dp + sideInset, end = 20.dp + sideInset, top = 12.dp, bottom = 12.dp + bottomInset),
                 ) {
                     val duration = state.durationMs.coerceAtLeast(1)
                     Slider(
@@ -424,7 +551,7 @@ fun StreamPlayerDestination(onBack: () -> Unit, vm: StreamPlayerViewModel = hilt
                         onValueChangeFinished = { scrub?.let { vm.seekTo((it * duration).toLong()) }; scrub = null },
                         enabled = state.durationMs > 0,
                         colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = 0.3f)),
-                        modifier = Modifier.testTag("stream-seek"),
+                        modifier = Modifier.focusHighlight(MaterialTheme.shapes.small).testTag("stream-seek"),
                     )
                     // Time pills (Nuvio's); the torrent's peers and speed between them.
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -461,8 +588,8 @@ fun StreamPlayerDestination(onBack: () -> Unit, vm: StreamPlayerViewModel = hilt
                 Column(Modifier.padding(32.dp), verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(stringResource(R.string.stream_error, e), style = MaterialTheme.typography.titleMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        androidx.compose.material3.Button(onClick = vm::retry) { Text(stringResource(dev.yourstream.ui.core.R.string.ui_retry)) }
-                        androidx.compose.material3.TextButton(onClick = onBack) { Text(stringResource(R.string.player_back), color = Color.White) }
+                        androidx.compose.material3.Button(onClick = vm::retry, modifier = Modifier.focusHighlight()) { Text(stringResource(dev.yourstream.ui.core.R.string.ui_retry)) }
+                        androidx.compose.material3.TextButton(onClick = onBack, modifier = Modifier.focusHighlight()) { Text(stringResource(R.string.player_back), color = Color.White) }
                     }
                 }
             }
@@ -472,12 +599,12 @@ fun StreamPlayerDestination(onBack: () -> Unit, vm: StreamPlayerViewModel = hilt
 
 @Composable
 private fun TopIcon(icon: ImageVector, label: String, onClick: () -> Unit) {
-    IconButton(onClick = onClick) { Icon(icon, label, tint = Color.White) }
+    IconButton(onClick = onClick, modifier = Modifier.focusHighlight()) { Icon(icon, label, tint = Color.White) }
 }
 
 @Composable
 private fun RoundIcon(icon: ImageVector, label: String, size: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
-    IconButton(onClick = onClick, modifier = Modifier.size(size), colors = IconButtonDefaults.iconButtonColors(containerColor = Color.Black.copy(alpha = 0.35f), contentColor = Color.White)) {
+    IconButton(onClick = onClick, modifier = Modifier.size(size).focusHighlight(MaterialTheme.shapes.extraLarge), colors = IconButtonDefaults.iconButtonColors(containerColor = Color.Black.copy(alpha = 0.35f), contentColor = Color.White)) {
         Icon(icon, label, Modifier.size(size * 0.55f))
     }
 }
@@ -488,20 +615,43 @@ private fun TracksPanel(
     settings: dev.yourstream.ui.screens.settings.AppSettings, onSettings: (dev.yourstream.ui.screens.settings.AppSettings) -> Unit,
 ) {
     var style by remember { mutableStateOf(false) }
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)).clickable(onClick = onClose), contentAlignment = Alignment.CenterEnd) {
-        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.padding(16.dp).widthIn(max = 360.dp).heightIn(max = 480.dp).clickable(enabled = false) {}) {
+    BackHandler(enabled = style) { style = false }
+    Box(
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f))
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose),
+        contentAlignment = Alignment.CenterEnd,
+    ) {
+        Surface(
+            shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.padding(16.dp).widthIn(max = 360.dp).heightIn(max = 480.dp)
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {}),
+        ) {
             // Subtitles → Style: size, colour, bold, background, position.
             if (style) {
                 Column(Modifier.padding(vertical = 12.dp)) {
-                    PanelTitle(stringResource(R.string.player_style))
+                    Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { style = false }, modifier = Modifier.focusHighlight()) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.player_back))
+                        }
+                        Text(stringResource(R.string.player_style), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        IconButton(onClick = onClose, modifier = Modifier.focusHighlight().testTag("tracks-close")) {
+                            Icon(Icons.Filled.Close, stringResource(R.string.action_close))
+                        }
+                    }
                     dev.yourstream.ui.screens.player.SubtitleStyle(settings, onSettings)
                 }
                 return@Surface
             }
             Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
-                if (state.subtitles.isNotEmpty()) {
-                    androidx.compose.material3.TextButton(onClick = { style = true }, modifier = Modifier.padding(horizontal = 12.dp).testTag("stream-subtitle-style")) {
-                        Text(stringResource(R.string.player_style))
+                Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (state.subtitles.isNotEmpty()) {
+                        androidx.compose.material3.TextButton(onClick = { style = true }, modifier = Modifier.focusHighlight().testTag("stream-subtitle-style")) {
+                            Text(stringResource(R.string.player_style))
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = onClose, modifier = Modifier.focusHighlight().testTag("tracks-close")) {
+                        Icon(Icons.Filled.Close, stringResource(R.string.action_close))
                     }
                 }
                 if (state.audio.isNotEmpty()) {
@@ -525,7 +675,7 @@ private fun PanelTitle(text: String) {
 
 @Composable
 private fun Choice(text: String, selected: Boolean, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().focusHighlight().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
         if (selected) Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary)
     }
@@ -560,6 +710,6 @@ private fun peersLabel(n: Int) = androidx.compose.ui.res.pluralStringResource(R.
 
 /** 2_400_000 → "2.4 MB/s", 900_000 → "879 KB/s". */
 internal fun rateLabel(bytesPerSecond: Long): String = when {
-    bytesPerSecond >= 1_000_000 -> "%.1f MB/s".format(bytesPerSecond / 1_048_576.0)
+    bytesPerSecond >= 1_000_000 -> "%.1f MB/s".format(Locale.ROOT, bytesPerSecond / 1_048_576.0)
     else -> "${bytesPerSecond / 1024} KB/s"
 }

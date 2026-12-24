@@ -8,16 +8,20 @@ import dev.yourstream.metadata.api.TitleDetailsProvider
 import dev.yourstream.ui.screens.ScreensModule
 import dev.yourstream.ui.screens.navigation.CatalogTitleRoute
 import dev.yourstream.ui.screens.navigation.OpenTarget
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.mapLatest
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 import org.json.JSONObject
 import javax.inject.Inject
@@ -42,26 +46,50 @@ class HomeSources @Inject constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val prefs = context.getSharedPreferences("home_hero_cache", Context.MODE_PRIVATE)
+    private val refreshTrigger = MutableStateFlow(0)
 
     private fun keyOf(enabled: List<String>, hero: List<String>) = (enabled + "|" + hero).joinToString("\n")
 
     private val savedKey = keyOf(addons.addons.value.filter { it.enabled }.map { it.id }, layout.layout.value.hero)
 
     /** Null until the first answer (or the saved slides for the same choice). */
-    val hero: StateFlow<List<HeroSlide>?> = ScreensModule.heroKey(addons, layout)
-        .mapLatest { (enabled, hero) -> keyOf(enabled, hero) to ScreensModule.heroSlidesFor(addons, enabled, hero, details) }
-        .onEach { (key, slides) -> save(key, slides) }
-        .mapLatest<Pair<String, List<HeroSlide>>, List<HeroSlide>?> { it.second }
-        .catch { emit(emptyList()) }
+    val hero: StateFlow<List<HeroSlide>?> = combine(ScreensModule.heroKey(addons, layout), refreshTrigger) { keyPair, _ -> keyPair }
+        .mapLatest { (enabled, hero) ->
+            val key = keyOf(enabled, hero)
+            val slides = runCatching { ScreensModule.heroSlidesFor(addons, enabled, hero, details) }.getOrElse { e ->
+                if (e is CancellationException) throw e
+                emptyList()
+            }
+            when {
+                slides.isNotEmpty() -> {
+                    save(key, slides)
+                    slides
+                }
+                enabled.isEmpty() || hero.isEmpty() -> emptyList()
+                else -> load(key) ?: emptyList()
+            }
+        }
+        .catch { emit(load(savedKey) ?: emptyList()) }
         .stateIn(scope, SharingStarted.Eagerly, load(savedKey))
 
     /** Null until the first answer. */
-    val catalogs: StateFlow<List<CatalogRow>?> = ScreensModule.catalogRowsFlow(addons, layout)
+    val catalogs: StateFlow<List<CatalogRow>?> = refreshTrigger
+        .flatMapLatest { ScreensModule.catalogRowsFlow(addons, layout) }
         .mapLatest<List<CatalogRow>, List<CatalogRow>?> { it }
         .catch { emit(emptyList()) }
         .stateIn(scope, SharingStarted.Eagerly, null)
 
+    fun refresh() {
+        refreshTrigger.update { it + 1 }
+    }
+
+    fun clear() {
+        runCatching { prefs.edit().clear().apply() }
+        refresh()
+    }
+
     private fun save(key: String, slides: List<HeroSlide>) {
+        if (slides.isEmpty()) return
         runCatching { prefs.edit().putString(KEY, key).putString(SLIDES, encode(slides)).apply() }
     }
 

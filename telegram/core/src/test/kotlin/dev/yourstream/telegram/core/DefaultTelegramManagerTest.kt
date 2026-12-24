@@ -111,6 +111,15 @@ class DefaultTelegramManagerTest {
         advanceUntilIdle()
 
         assertIs<TelegramStatus.Failed>(env.manager.status.value)
+
+        // Retrying start() once parameters are fixed must re-send parameters instead of sticking in Starting.
+        env.client.parametersError = null
+        env.manager.start()
+        advanceUntilIdle()
+
+        assertEquals(TelegramStatus.Running, env.manager.status.value)
+        assertEquals(AuthState.WaitPhoneNumber, env.auth.state.value)
+        assertEquals(2, env.client.calls.count { it == "setParameters" })
     }
 
     @Test

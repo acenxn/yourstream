@@ -44,6 +44,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** Creates the ExoPlayer (tests substitute a Robolectric-friendly one). */
 @OptIn(UnstableApi::class)
@@ -116,7 +118,15 @@ class TelegramPlaybackController(
     private val _metrics = MutableStateFlow(PlaybackMetrics())
     val metrics: StateFlow<PlaybackMetrics> = _metrics.asStateFlow()
 
+    private data class OpenRequest(
+        val target: PlaybackTarget,
+        val mediaId: Long?,
+        val startPositionMs: Long?,
+        val playWhenReady: Boolean,
+    )
+
     private var media: PlayableMedia? = null
+    private var lastTarget: OpenRequest? = null
     private var prepareStartNanos: Long? = null
     private var everReady = false
     private var pendingSeekStartNanos: Long? = null
@@ -132,6 +142,8 @@ class TelegramPlaybackController(
     private val _recoveryLog = MutableStateFlow<List<String>>(emptyList())
     val recoveryLog: StateFlow<List<String>> = _recoveryLog.asStateFlow()
     private var lastProgressSaveNanos = 0L
+    private val progressSaveMutex = Mutex()
+    private var lastProgressSaveJob: Job? = null
     private var released = false
     private var samplerJob: Job? = null
 
@@ -148,6 +160,7 @@ class TelegramPlaybackController(
         )
     }
     private var trackSession: TrackSession? = null
+    private var tracksJob: Job? = null
     private var tracksKey: String? = null
     private var mappedTracks: Media3Tracks.Mapped? = null
     private val _tracks = MutableStateFlow(TrackState())
@@ -182,7 +195,10 @@ class TelegramPlaybackController(
                     rebufferStartNanos = now
                     updateMetrics { it.copy(rebufferCount = it.rebufferCount + 1) }
                 }
-                Player.STATE_ENDED -> saveProgress(force = true)
+                Player.STATE_ENDED -> {
+                    samplerJob?.cancel()
+                    saveProgress(force = true)
+                }
                 Player.STATE_IDLE -> Unit
             }
             publish()
@@ -190,13 +206,14 @@ class TelegramPlaybackController(
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (!isPlaying) saveProgress(force = true)
-            else if (!released && media != null && samplerJob?.isActive == true) startSampler() // leave the slow idle tick at once
+            else if (!released && media != null) startSampler() // leave the slow idle tick (or restart after ended) at once
             publish()
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = publish()
 
         override fun onPlayerError(error: PlaybackException) {
+            samplerJob?.cancel()
             pendingSeekStartNanos = null
             rebufferStartNanos = null
             recover(error.toPlaybackError())
@@ -246,14 +263,25 @@ class TelegramPlaybackController(
     /** Resolves a library title and starts it. Availability problems come back as errors, without touching the player. */
     suspend fun open(target: PlaybackTarget, mediaId: Long? = null, startPositionMs: Long? = null, playWhenReady: Boolean = true): AppResult<PlayableMedia> {
         resetRecovery()
+        lastTarget = OpenRequest(target, mediaId, startPositionMs, playWhenReady)
         val r = (resolver ?: error("no resolver")).resolve(target, mediaId)
         when (r) {
             // Returns what actually plays (with sideloaded subtitles and track context), not the bare resolution.
             is AppResult.Ok -> return AppResult.Ok(prepareTracks(r.value).also { play(it, startPositionMs, playWhenReady) })
-            is AppResult.Err -> _state.value = _state.value.copy(
-                status = PlaybackStatus.ERROR,
-                error = PlaybackError(PlaybackErrorKind.FILE_UNAVAILABLE, r.error.message, retryable = r.error !is dev.yourstream.core.common.AppError.NotFound),
-            )
+            is AppResult.Err -> {
+                val previous = this.media
+                if (previous != null) {
+                    player.stop()
+                    player.clearMediaItems()
+                    if (!previous.isLocal) releaseFile(previous)
+                    this.media = null
+                }
+                _state.value = _state.value.copy(
+                    status = PlaybackStatus.ERROR,
+                    media = null,
+                    error = PlaybackError(PlaybackErrorKind.FILE_UNAVAILABLE, r.error.message, retryable = r.error !is dev.yourstream.core.common.AppError.NotFound),
+                )
+            }
         }
         return r
     }
@@ -263,6 +291,8 @@ class TelegramPlaybackController(
         val previous = this.media
         if (previous != null && !previous.isLocal && previous.fileIds != media.fileIds) releaseFile(previous)
         this.media = media
+        if (media.target != lastTarget?.target) lastTarget = null
+        tracksJob?.cancel(); tracksJob = null
         trackSession = trackSupport?.let { TrackSession(it.store, trackScopeOf(media), media.trackContext ?: FileContext(fileName = media.fileName)) }
         tracksKey = null; mappedTracks = null; _tracks.value = TrackState()
         this.adaptive?.let { a ->
@@ -275,6 +305,7 @@ class TelegramPlaybackController(
         rebufferStartNanos = null
         _metrics.value = PlaybackMetrics()
         prepareStartNanos = ticker.nanos()
+        Media3Tracks.resetOverrides(player)
         player.setMediaItem(media.mediaItem(), startPositionMs ?: 0L)
         player.playWhenReady = playWhenReady
         player.prepare()
@@ -310,9 +341,10 @@ class TelegramPlaybackController(
         val key = mapped.candidates.joinToString { it.id + "/" + it.supported }
         if (key == tracksKey) return
         tracksKey = key
-        scope.launch {
+        tracksJob?.cancel()
+        tracksJob = scope.launch {
             val selection = session.onTracks(mapped.candidates)
-            if (released || media !== m) return@launch
+            if (released || media !== m || trackSession !== session) return@launch
             Media3Tracks.apply(player, mapped, selection)
             publishTracks(session)
             trackSupport?.onAnalyzed?.let { cb -> backgroundScope.launch { runCatching { cb(m, session.tracks) } } }
@@ -325,7 +357,9 @@ class TelegramPlaybackController(
         val mapped = mappedTracks ?: return
         scope.launch {
             session.userSelectedAudio(trackId) ?: return@launch
-            Media3Tracks.apply(player, mapped, session.selection!!)
+            if (released || trackSession !== session) return@launch
+            val sel = session.selection ?: return@launch
+            Media3Tracks.apply(player, mapped, sel)
             publishTracks(session)
         }
     }
@@ -337,7 +371,9 @@ class TelegramPlaybackController(
         scope.launch {
             if (trackId != null && session.userSelectedSubtitle(trackId) == null) return@launch
             if (trackId == null) session.userSelectedSubtitle(null)
-            Media3Tracks.apply(player, mapped, session.selection!!)
+            if (released || trackSession !== session) return@launch
+            val sel = session.selection ?: return@launch
+            Media3Tracks.apply(player, mapped, sel)
             publishTracks(session)
         }
     }
@@ -409,6 +445,7 @@ class TelegramPlaybackController(
             RecoveryAction.WaitForNetwork -> recovery = "waiting for network"
             RecoveryAction.SwitchVersion -> {
                 versionSwitches++
+                recoveryRetries = 0
                 m.mediaId?.let { failedMediaIds += it }
                 recovery = "switching to another version"
                 val position = player.currentPosition.coerceAtLeast(0)
@@ -421,6 +458,7 @@ class TelegramPlaybackController(
                             val switches = versionSwitches; val failed = failedMediaIds.toSet()
                             play(prepareTracks(r.value), position, playWhenReady)
                             versionSwitches = switches; failedMediaIds += failed
+                            recoveryRetries = 0
                             recovery = "switched to ${r.value.fileName}"
                             publish()
                         }
@@ -435,10 +473,26 @@ class TelegramPlaybackController(
     /** Re-prepares after an error; playback continues from the current position. */
     fun retry() {
         if (player.playerError == null && _state.value.status != PlaybackStatus.ERROR) return
-        val m = media ?: return
-        updateMetrics { it.copy(retries = it.retries + 1) }
-        if (player.currentMediaItem == null) play(m) else player.prepare()
-        publish()
+        val m = media
+        if (m != null) {
+            updateMetrics { it.copy(retries = it.retries + 1) }
+            if (player.currentMediaItem == null) play(m) else {
+                player.prepare()
+                startSampler()
+            }
+            publish()
+            return
+        }
+        val req = lastTarget ?: return
+        if (resolver == null) return
+        val nextRetries = _metrics.value.retries + 1
+        updateMetrics { it.copy(retries = nextRetries) }
+        scope.launch {
+            if (!released) {
+                val res = open(req.target, req.mediaId, req.startPositionMs, req.playWhenReady)
+                if (res is AppResult.Ok) updateMetrics { it.copy(retries = maxOf(it.retries, nextRetries)) }
+            }
+        }
     }
 
     /** Stops playback and the Telegram download of the current file. */
@@ -452,12 +506,12 @@ class TelegramPlaybackController(
 
     fun release() {
         if (released) return
-        this.adaptive?.prefetch?.cancel()
+        this.adaptive?.prefetch?.cancel(backgroundScope)
         saveProgress(force = true)
         released = true
-        media?.let(::releaseFile)
         player.removeListener(listener)
         player.release()
+        media?.let(::releaseFile)
         scope.cancel()
     }
 
@@ -542,7 +596,7 @@ class TelegramPlaybackController(
                 peakNativeHeapBytes = maxOf(it.peakNativeHeapBytes, native),
                 bytesServed = stats?.bytesServed ?: it.bytesServed,
                 downloadedBytes = stats?.downloadedBytes ?: it.downloadedBytes,
-                downloadRequests = stats?.downloadRequests?.size ?: it.downloadRequests,
+                downloadRequests = stats?.requestCount ?: it.downloadRequests,
                 dataWaitMs = stats?.dataWaitMs ?: it.dataWaitMs,
             )
         }
@@ -560,8 +614,18 @@ class TelegramPlaybackController(
         val dropRate = if (elapsedSec > 0) (droppedFrames - droppedAtLastSample) / elapsedSec else 0.0
         lastSampleNanos = now; droppedAtLastSample = droppedFrames
         val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }
-        val bitrate = player.videoFormat?.bitrate?.takeIf { it > 0 }?.let { it / 8L }
-            ?: duration?.let { m.sizeBytes * 1000 / it } ?: m.durationMs?.takeIf { it > 0 }?.let { m.sizeBytes * 1000 / it }
+        val fileDuration = duration ?: m.durationMs?.takeIf { it > 0 }
+        val fileBitrate = fileDuration?.let { (m.sizeBytes * 1000 / it).takeIf { bps -> bps > 0 } }
+        val videoBps = player.videoFormat?.bitrate?.takeIf { it > 0 }?.let { it / 8L }
+        val audioBps = player.audioFormat?.bitrate?.takeIf { it > 0 }?.let { it / 8L }
+        val formatBitrate = when {
+            videoBps != null && audioBps != null -> videoBps + audioBps
+            else -> videoBps ?: audioBps
+        }
+        val bitrate = when {
+            fileBitrate != null && formatBitrate != null -> maxOf(fileBitrate, formatBitrate)
+            else -> fileBitrate ?: formatBitrate
+        }
         val phase = when {
             player.playerError != null || player.playbackState == Player.STATE_IDLE -> PlaybackPhase.IDLE
             player.playbackState == Player.STATE_ENDED -> PlaybackPhase.ENDED
@@ -602,7 +666,13 @@ class TelegramPlaybackController(
         val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: return
         val position = if (player.playbackState == Player.STATE_ENDED) duration else player.currentPosition
         lastProgressSaveNanos = now
-        backgroundScope.launch { sink.save(target, m.mediaId, position, duration) }
+        val prev = lastProgressSaveJob
+        lastProgressSaveJob = backgroundScope.launch {
+            prev?.join()
+            progressSaveMutex.withLock {
+                sink.save(target, m.mediaId, position, duration)
+            }
+        }
     }
 
     private fun releaseFile(m: PlayableMedia) {

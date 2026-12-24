@@ -134,8 +134,9 @@ fun Modifier.screentone(color: Color, seed: Int = 0, spacing: Dp = 8.dp, maxRadi
     // per dot size), not hundreds of circles per frame: posterless cards scroll smoothly.
     val step = spacing.toPx()
     val rMax = maxRadius.toPx()
-    val fromLeft = seed % 2 == 0
-    val fromTop = (seed / 2) % 2 == 0
+    val s = seed.mod(4)
+    val fromLeft = s % 2 == 0
+    val fromTop = (s / 2) % 2 == 0
     val buckets = Array(DOT_SIZES) { ArrayList<Offset>() }
     var y = 0f
     var row = 0
@@ -167,7 +168,7 @@ fun Modifier.speedLines(color: Color, lines: Int = 56, seed: Int = 0): Modifier 
     val c = Offset(size.width * 0.62f, size.height * 0.45f)
     val reach = size.width.coerceAtLeast(size.height) * 1.2f
     for (i in 0 until lines) {
-        val jitter = ((i * 7919 + seed) % 13) / 13f
+        val jitter = (i * 7919 + seed).mod(13) / 13f
         val a = (i + jitter) / lines * (2 * Math.PI).toFloat()
         val inner = size.minDimension * (0.22f + 0.18f * jitter)
         val start = Offset(c.x + cos(a) * inner, c.y + sin(a) * inner)

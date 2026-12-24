@@ -39,11 +39,13 @@ class MetadataMatcher(
     val thresholds: MatchThresholds = MatchThresholds(),
 ) {
     suspend fun match(input: MatchInput, language: String? = null): MatchOutcome {
+        val titles = input.titles.filter { it.isNotBlank() }
+        if (titles.isEmpty()) return MatchOutcome(MatchDecision.NO_MATCH, null, emptyList())
         val queries = buildList {
-            val primary = input.titles.first()
+            val primary = titles.first()
             if (input.year != null) add(MetadataQuery(primary, input.year, input.type, language))
             add(MetadataQuery(primary, null, input.type, language))
-            input.titles.drop(1).forEach { add(MetadataQuery(it, input.year, input.type, language)) }
+            titles.drop(1).forEach { add(MetadataQuery(it, input.year, input.type, language)) }
         }.distinct()
 
         val seen = LinkedHashMap<String, ScoredCandidate>()

@@ -28,19 +28,23 @@ data class StremioAddonDefinition(
     val includeItem: (CatalogItem) -> Boolean = { true },
 ) {
     init {
-        require(manifestUrls.isNotEmpty() && manifestUrls.all { (it.startsWith("https://") || AddonLinks.isLocalHttp(it)) && it.endsWith("/manifest.json") }) {
+        require(manifestUrls.isNotEmpty() && manifestUrls.all { (it.startsWith("https://") || AddonLinks.isLocalHttp(it)) && it.substringBefore('?').endsWith("/manifest.json") }) {
             "manifest URLs must be https://…/manifest.json (http:// only on the local network)"
         }
     }
 
-    val baseUrls: List<String> get() = manifestUrls.map { it.removeSuffix("/manifest.json") }
+    val baseUrls: List<String> get() = manifestUrls.map { it.substringBefore('?').removeSuffix("/manifest.json") }
 
     companion object {
         /** Any add-on the user added by its link (catalogs, details and streams). */
         fun custom(manifestUrl: String, name: String = "Custom catalog"): StremioAddonDefinition {
             val normalized = manifestUrl.trim().replaceFirst("stremio://", "https://")
+            val noScheme = normalized.removePrefix("https://").removePrefix("http://")
+            val pathPart = noScheme.substringBefore('?').removeSuffix("/manifest.json")
+            val queryPart = noScheme.substringAfter('?', "")
+            val idSuffix = if (queryPart.isEmpty()) pathPart else "$pathPart?$queryPart"
             return StremioAddonDefinition(
-                id = CatalogProviderId("custom:" + normalized.removePrefix("https://").removePrefix("http://").removeSuffix("/manifest.json")),
+                id = CatalogProviderId("custom:$idSuffix"),
                 displayName = name,
                 attribution = "Catalog by $name",
                 manifestUrls = listOf(normalized),

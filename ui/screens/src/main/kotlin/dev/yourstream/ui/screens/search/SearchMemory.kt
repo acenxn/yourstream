@@ -15,6 +15,7 @@ interface SearchMemory {
     fun saveRecent(list: List<String>)
     fun discover(): DiscoverChoice
     fun saveDiscover(choice: DiscoverChoice)
+    fun clear() {}
 }
 
 /** [SearchMemory] in the app's private preferences (queries stay on the device). */
@@ -32,6 +33,10 @@ class SearchPrefs @Inject constructor(@ApplicationContext context: Context) : Se
     override fun saveDiscover(choice: DiscoverChoice) =
         prefs.edit().putString(TYPE, choice.type?.name).putString(CATALOG, choice.catalog).putString(GENRE, choice.genre).apply()
 
+    override fun clear() {
+        prefs.edit().clear().apply()
+    }
+
     private companion object {
         const val RECENT = "recent"
         const val TYPE = "discover_type"
@@ -46,4 +51,8 @@ class InMemorySearchMemory(private var recentList: List<String> = emptyList(), p
     override fun saveRecent(list: List<String>) { recentList = list }
     override fun discover() = choice
     override fun saveDiscover(choice: DiscoverChoice) { this.choice = choice }
+    override fun clear() {
+        recentList = emptyList()
+        choice = DiscoverChoice()
+    }
 }

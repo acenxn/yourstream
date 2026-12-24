@@ -50,7 +50,12 @@ class MetadataProviderManager(
     private val byId = providers.associateBy { it.id }
     val health = ProviderHealth(clock)
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
-    private val inFlight = ConcurrentHashMap<String, CompletableDeferred<AppResult<String?>>>()
+    private sealed interface InFlightOutcome {
+        data class Done(val result: AppResult<String?>) : InFlightOutcome
+        data object Cancelled : InFlightOutcome
+    }
+
+    private val inFlight = ConcurrentHashMap<String, CompletableDeferred<InFlightOutcome>>()
 
     fun usable(capability: ProviderCapability): List<MetadataProvider> =
         providers.filter { it.isConfigured && it.supports(capability) }
@@ -93,22 +98,22 @@ class MetadataProviderManager(
     // ------------------------------------------------------------------ details
 
     suspend fun movie(ref: MetadataRef, language: String? = null): AppResult<Sourced<MovieMetadata>> =
-        details(ref, ProviderCapability.MOVIE_DETAILS, "movie:${ref.id}:${lang(language)}", policy.detailsTtlMillis, MovieMetadata.serializer()) { p, id ->
+        details(ref, ProviderCapability.MOVIE_DETAILS, { id -> "movie:$id:${lang(language)}" }, policy.detailsTtlMillis, MovieMetadata.serializer()) { p, id ->
             p.movie(id, lang(language))
         }
 
     suspend fun series(ref: MetadataRef, language: String? = null): AppResult<Sourced<SeriesMetadata>> =
-        details(ref, ProviderCapability.SERIES_DETAILS, "series:${ref.id}:${lang(language)}", policy.detailsTtlMillis, SeriesMetadata.serializer()) { p, id ->
+        details(ref, ProviderCapability.SERIES_DETAILS, { id -> "series:$id:${lang(language)}" }, policy.detailsTtlMillis, SeriesMetadata.serializer()) { p, id ->
             p.series(id, lang(language))
         }
 
     suspend fun season(ref: MetadataRef, season: Int, language: String? = null): AppResult<Sourced<SeasonMetadata>> =
-        details(ref, ProviderCapability.SEASON_DETAILS, "season:${ref.id}:$season:${lang(language)}", policy.episodeTtlMillis, SeasonMetadata.serializer()) { p, id ->
+        details(ref, ProviderCapability.SEASON_DETAILS, { id -> "season:$id:$season:${lang(language)}" }, policy.episodeTtlMillis, SeasonMetadata.serializer()) { p, id ->
             p.season(id, season, lang(language))
         }
 
     suspend fun episode(ref: MetadataRef, season: Int, episode: Int, language: String? = null): AppResult<Sourced<EpisodeMetadata>> =
-        details(ref, ProviderCapability.EPISODE_DETAILS, "episode:${ref.id}:$season:$episode:${lang(language)}", policy.episodeTtlMillis, EpisodeMetadata.serializer()) { p, id ->
+        details(ref, ProviderCapability.EPISODE_DETAILS, { id -> "episode:$id:$season:$episode:${lang(language)}" }, policy.episodeTtlMillis, EpisodeMetadata.serializer()) { p, id ->
             p.episode(id, season, episode, lang(language))
         }
 
@@ -121,7 +126,7 @@ class MetadataProviderManager(
     private suspend fun <T> details(
         ref: MetadataRef,
         capability: ProviderCapability,
-        key: String,
+        keyFor: (String) -> String,
         ttl: Long,
         serializer: KSerializer<T>,
         fetch: suspend (MetadataProvider, String) -> AppResult<T>,
@@ -129,7 +134,7 @@ class MetadataProviderManager(
         val owner = byId[ref.provider]
         var error: AppError = AppError.NotConfigured("Provider ${ref.provider} is not available")
         if (owner != null && owner.isConfigured && owner.supports(capability)) {
-            when (val r = cached(owner, key, ttl, serializer) { fetch(owner, ref.id) }) {
+            when (val r = cached(owner, keyFor(ref.id), ttl, serializer) { fetch(owner, ref.id) }) {
                 is AppResult.Ok -> return r
                 is AppResult.Err -> if (r.error is AppError.NotFound) return r else error = r.error
             }
@@ -139,7 +144,7 @@ class MetadataProviderManager(
             if (other.id == ref.provider || !other.isConfigured || !other.supports(capability) || !other.supports(ProviderCapability.FIND_BY_IMDB_ID)) continue
             val translated = cached(other, "find:${ref.type}:$imdb", policy.detailsTtlMillis, MetadataRef.serializer()) { other.findByImdbId(imdb, ref.type) }
             val otherRef = (translated as? AppResult.Ok)?.value?.value ?: continue
-            val otherKey = key.replaceFirst(ref.id, otherRef.id)
+            val otherKey = keyFor(otherRef.id)
             val r = cached(other, otherKey, ttl, serializer) { fetch(other, otherRef.id) }
             if (r is AppResult.Ok) {
                 logger.i(TAG, "${ref.provider} unavailable (${error.message}); used ${other.id} via $imdb")
@@ -160,31 +165,63 @@ class MetadataProviderManager(
         fetch: suspend () -> AppResult<T>,
     ): AppResult<Sourced<T>> {
         val now = clock.nowMillis()
-        val hit = cache.get(provider.id, key)
-        if (hit != null && hit.isFresh(now)) return decode(provider.id, hit, serializer, fromCache = true, emptyOnNotFound)
+        var hit = cache.get(provider.id, key)
+        if (hit != null && hit.isFresh(now)) {
+            decodeOrNull(provider.id, hit, serializer, fromCache = true, emptyOnNotFound)?.let { return it }
+            logger.w(TAG, "${provider.id} corrupt cache entry for $key; evicting and refetching")
+            cache.remove(provider.id, key)
+            hit = null
+        }
 
         val inflightKey = "${provider.id}|$key"
-        val mine = CompletableDeferred<AppResult<String?>>()
-        val existing = inFlight.putIfAbsent(inflightKey, mine)
-        val raw: AppResult<String?> = if (existing != null) {
-            existing.await()
-        } else {
-            try {
-                fetchAndStore(provider, key, ttl, serializer, fetch).also { mine.complete(it) }
-            } catch (t: Throwable) {
-                mine.completeExceptionally(t); throw t
-            } finally {
-                inFlight.remove(inflightKey, mine)
+        var fromWaiter = false
+        var raw: AppResult<String?>
+        while (true) {
+            val mine = CompletableDeferred<InFlightOutcome>()
+            val existing = inFlight.putIfAbsent(inflightKey, mine)
+            if (existing != null) {
+                when (val outcome = existing.await()) {
+                    is InFlightOutcome.Done -> {
+                        fromWaiter = true
+                        raw = outcome.result
+                        break
+                    }
+                    InFlightOutcome.Cancelled -> continue
+                }
+            } else {
+                var completed = false
+                try {
+                    val fetched = fetchAndStore(provider, key, ttl, serializer, fetch)
+                    completed = true
+                    mine.complete(InFlightOutcome.Done(fetched))
+                    fromWaiter = false
+                    raw = fetched
+                    break
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    mine.complete(InFlightOutcome.Cancelled)
+                    throw e
+                } catch (t: Throwable) {
+                    mine.completeExceptionally(t)
+                    throw t
+                } finally {
+                    if (!completed) mine.complete(InFlightOutcome.Cancelled)
+                    inFlight.remove(inflightKey, mine)
+                }
             }
         }
-        return when (raw) {
-            is AppResult.Ok -> decode(provider.id, CacheEntry(raw.value, now, now), serializer, fromCache = existing != null, emptyOnNotFound)
+        return when (val r = raw) {
+            is AppResult.Ok -> decodeOrNull(provider.id, CacheEntry(r.value, now, now), serializer, fromCache = fromWaiter, emptyOnNotFound)
+                ?: AppResult.Err(AppError.Unknown("Corrupt cache entry"))
             is AppResult.Err -> {
                 // Graceful degradation: an expired answer beats no answer.
-                if (hit != null && raw.error !is AppError.NotFound) {
-                    logger.w(TAG, "${provider.id} failed (${raw.error.message}); serving stale cache for $key")
-                    decode(provider.id, hit, serializer, fromCache = true, emptyOnNotFound)
-                } else raw
+                if (hit != null && r.error !is AppError.NotFound) {
+                    decodeOrNull(provider.id, hit, serializer, fromCache = true, emptyOnNotFound)?.also {
+                        logger.w(TAG, "${provider.id} failed (${r.error.message}); serving stale cache for $key")
+                    } ?: run {
+                        cache.remove(provider.id, key)
+                        r
+                    }
+                } else r
             }
         }
     }
@@ -211,12 +248,12 @@ class MetadataProviderManager(
                 AppResult.Ok(payload)
             }
             is AppResult.Err -> {
-                health.onError(provider.id, r.error)
                 if (r.error is AppError.NotFound) {
                     health.onSuccess(provider.id)
                     cache.put(provider.id, key, CacheEntry(null, now, now + policy.notFoundTtlMillis))
                     AppResult.Ok(null)
                 } else {
+                    health.onError(provider.id, r.error)
                     logger.w(TAG, "${provider.id} $key failed: ${r.error.message}")
                     r
                 }
@@ -224,18 +261,16 @@ class MetadataProviderManager(
         }
     }
 
-    private fun <T> decode(provider: ProviderId, entry: CacheEntry, serializer: KSerializer<T>, fromCache: Boolean, emptyOnNotFound: Boolean): AppResult<Sourced<T>> {
+    private fun <T> decodeOrNull(provider: ProviderId, entry: CacheEntry, serializer: KSerializer<T>, fromCache: Boolean, emptyOnNotFound: Boolean): AppResult<Sourced<T>>? {
         val payload = entry.payload
         if (payload == null) {
             @Suppress("UNCHECKED_CAST")
             return if (emptyOnNotFound) AppResult.Ok(Sourced(provider, emptyList<Any>() as T, fromCache))
             else AppResult.Err(AppError.NotFound("Not found at $provider"))
         }
-        return try {
+        return runCatching {
             AppResult.Ok(Sourced(provider, json.decodeFromString(serializer, payload), fromCache))
-        } catch (e: Exception) {
-            AppResult.Err(AppError.Unknown("Corrupt cache entry", e))
-        }
+        }.getOrNull()
     }
 
     private companion object {

@@ -23,7 +23,9 @@ object WatchPolicies {
     ): ItemProgress {
         val percent = Progress.percent(positionMs, durationMs, completed)
         val inProgress = !completed && positionMs > 0
-        val abandoned = if (inProgress || (lastWatchedAt != null && !completed && playCount == 0)) {
+        // Completed movies (playCount >= 1) on mid-rewatch and unwatched <30 s peeks (positionMs == 0)
+        // are not marked abandoned.
+        val abandoned = if (inProgress && playCount == 0) {
             abandonment(lastWatchedAt, dismissedAt, now, policy.abandonMovieAfterDays, early = percent < policy.earlyDropPercent, policy)
         } else null
         val status = when {
@@ -45,8 +47,17 @@ object WatchPolicies {
         val lastWatched = episodes.mapNotNull { it.lastWatchedAt }.maxOrNull()
         val finished = total > 0 && completed == total
         val started = lastWatched != null
+        // When the user had finished all prior episodes and a new episode arrived recently, count
+        // inactivity from the new episode's arrival rather than the older lastWatched timestamp.
+        val priorFinished = lastWatched != null && counted.any { it.completed } &&
+            counted.filter { it.addedAt == null || it.addedAt <= lastWatched }.all { it.completed }
+        val newArrival = if (priorFinished) {
+            counted.filter { !it.started && it.available && it.addedAt != null && it.addedAt > lastWatched!! }
+                .maxOfOrNull { it.addedAt!! }
+        } else null
+        val activityAt = if (lastWatched != null && newArrival != null) maxOf(lastWatched, newArrival) else lastWatched
         val abandoned = if (started && !finished) {
-            abandonment(lastWatched, dismissedAt, now, policy.abandonSeriesAfterDays, early = completed <= 1 && regular.size > 2, policy)
+            abandonment(activityAt, dismissedAt, now, policy.abandonSeriesAfterDays, early = completed <= 1 && regular.size > 2, policy)
         } else null
         val status = when {
             finished -> WatchStatus.COMPLETED

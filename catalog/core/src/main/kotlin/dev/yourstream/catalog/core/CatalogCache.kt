@@ -10,6 +10,7 @@ data class CatalogCacheEntry(val payload: String?, val fetchedAt: Long, val expi
 interface CatalogCache {
     suspend fun get(provider: String, key: String): CatalogCacheEntry?
     suspend fun put(provider: String, key: String, entry: CatalogCacheEntry)
+    suspend fun remove(provider: String, key: String) {}
     suspend fun purge(olderThan: Long)
 }
 
@@ -17,6 +18,7 @@ class InMemoryCatalogCache : CatalogCache {
     private val map = ConcurrentHashMap<String, CatalogCacheEntry>()
     override suspend fun get(provider: String, key: String) = map["$provider|$key"]
     override suspend fun put(provider: String, key: String, entry: CatalogCacheEntry) { map["$provider|$key"] = entry }
+    override suspend fun remove(provider: String, key: String) { map.remove("$provider|$key") }
     override suspend fun purge(olderThan: Long) { map.entries.removeIf { it.value.expiresAt < olderThan } }
 }
 

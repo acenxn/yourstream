@@ -9,6 +9,8 @@ import org.libtorrent4j.TorrentHandle
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
 
 /** Milliseconds on a monotonic clock (timeouts and settle times; not wall time). */
 internal fun monotonicMs(): Long = System.nanoTime() / 1_000_000
@@ -50,6 +52,7 @@ interface PieceSource {
     val key: String
     val size: Long
     val file: File
+    val isClosed: Boolean get() = false
 
     /**
      * Blocks until the byte at [position] is on the device, then returns how many bytes from
@@ -76,6 +79,7 @@ class TorrentStream internal constructor(
     override val size: Long get() = map.fileSize
 
     @Volatile internal var closed = false
+    override val isClosed: Boolean get() = closed
     /** Where the player last read: the download window follows it. */
     @Volatile internal var readPosition = 0L
     /** Last time any payload arrived ([monotonicMs]). */
@@ -86,6 +90,8 @@ class TorrentStream internal constructor(
     internal val waiting: MutableSet<Int> = ConcurrentHashMap.newKeySet()
     /** When each piece passed its hash check, to give its last writes time to reach the file. */
     private val finishedAt = ConcurrentHashMap<Int, Long>()
+    private val waitLock = ReentrantLock()
+    private val pieceArrived = waitLock.newCondition()
 
     internal val mutableStats = MutableStateFlow(TorrentStats(TorrentPhase.BUFFERING, fileName = fileName, fileSize = map.fileSize))
     val stats: StateFlow<TorrentStats> = mutableStats.asStateFlow()
@@ -94,6 +100,21 @@ class TorrentStream internal constructor(
         val now = monotonicMs()
         finishedAt[piece] = now
         lastActivity = now
+        signalWaiters()
+    }
+
+    internal fun markClosed() {
+        closed = true
+        signalWaiters()
+    }
+
+    private fun signalWaiters() {
+        waitLock.lock()
+        try {
+            pieceArrived.signalAll()
+        } finally {
+            waitLock.unlock()
+        }
     }
 
     internal fun have(piece: Int): Boolean = !closed && runCatching { handle.havePiece(piece) }.getOrDefault(false)
@@ -103,24 +124,38 @@ class TorrentStream internal constructor(
         val piece = map.pieceAt(position)
         val started = monotonicMs()
         var asked = false
-        while (true) {
-            if (closed) throw TorrentException("The torrent stream was closed", retryable = false)
-            if (have(piece)) {
-                waiting.remove(piece)
-                settle(piece)
-                return map.readableFrom(position, ::have).coerceAtLeast(1)
+        try {
+            while (true) {
+                if (closed) throw TorrentException("The torrent stream was closed", retryable = false)
+                if (have(piece)) {
+                    settle(piece)
+                    if (closed) throw TorrentException("The torrent stream was closed", retryable = false)
+                    val readable = map.readableFrom(position, ::have)
+                    if (readable > 0) return readable
+                    if (closed) throw TorrentException("The torrent stream was closed", retryable = false)
+                }
+                if (!asked) {
+                    asked = true
+                    waiting += piece
+                    urgent(piece)
+                }
+                val now = monotonicMs()
+                val elapsed = now - started
+                if (elapsed > noDataTimeoutMs) {
+                    throw TorrentException("No peer sent any data for ${noDataTimeoutMs / 1000} seconds.")
+                }
+                val waitMs = (noDataTimeoutMs - elapsed).coerceIn(1L, MAX_WAIT_SLICE_MS)
+                waitLock.lock()
+                try {
+                    if (!closed && !have(piece)) {
+                        pieceArrived.await(waitMs, TimeUnit.MILLISECONDS)
+                    }
+                } finally {
+                    waitLock.unlock()
+                }
             }
-            if (!asked) {
-                asked = true
-                waiting += piece
-                urgent(piece)
-            }
-            Thread.sleep(POLL_MS)
-            val now = monotonicMs()
-            if (now - started > noDataTimeoutMs && now - lastActivity > noDataTimeoutMs) {
-                waiting.remove(piece)
-                throw TorrentException("No peer sent any data for ${noDataTimeoutMs / 1000} seconds.")
-            }
+        } finally {
+            if (asked) waiting.remove(piece)
         }
     }
 
@@ -147,7 +182,7 @@ class TorrentStream internal constructor(
     }
 
     private companion object {
-        const val POLL_MS = 40L
+        const val MAX_WAIT_SLICE_MS = 500L
         const val SETTLE_MS = 400L
     }
 }

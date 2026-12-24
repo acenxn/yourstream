@@ -84,10 +84,13 @@ class LocalMediaAssistant @Inject constructor(
     private val dao = db.assistantDao()
     private val watchDao = db.watchDao()
     private val searchDao = db.searchDao()
-    var interpreter = AssistantInterpreter(IntentParser(), model.orElse(null))
+    @Volatile private var libraryGenres: Set<String> = emptySet()
+    var interpreter = AssistantInterpreter(IntentParser(dynamicGenres = { libraryGenres }), model.orElse(null))
 
     override suspend fun ask(text: String): AssistantResponse {
         val t0 = System.nanoTime()
+        indexer.flush()
+        libraryGenres = indexer.genres()
         val interpretation = interpreter.interpret(text)
         val plan = Planner.plan(interpretation)
         val (message, items, total) = run(plan, interpretation.entities)

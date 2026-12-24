@@ -1,5 +1,6 @@
 package dev.yourstream.playback.stream
 
+import kotlinx.coroutines.CancellationException
 import java.io.Closeable
 
 /**
@@ -53,7 +54,13 @@ class TelegramFileStream internal constructor(
         session.bytesServed.addAndGet(read.toLong())
         session.served.add(position - read, read.toLong())
         // Keep the download window ahead of where the reader is now.
-        session.maintainWindow(position, availableEnd)
+        try {
+            session.maintainWindow(position, availableEnd)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            // Post-read window maintenance is best-effort: bytes were already read and position advanced.
+        }
         return read
     }
 

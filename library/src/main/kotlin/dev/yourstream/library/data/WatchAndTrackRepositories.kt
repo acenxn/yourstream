@@ -27,6 +27,7 @@ import dev.yourstream.library.api.WatchHistoryRepository
 import dev.yourstream.library.api.WatchProgress
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -52,7 +53,7 @@ class RoomWatchHistoryRepository @Inject constructor(
 
     private val watch = db.watchDao()
     private val library = db.libraryDao()
-    private var insertsSinceTrim = 0
+    private val insertsSinceTrim = AtomicInteger(0)
 
     override suspend fun updateProgress(target: PlaybackTarget, mediaId: Long?, positionMs: Long, durationMs: Long): WatchProgress =
         db.withTransaction {
@@ -88,7 +89,10 @@ class RoomWatchHistoryRepository @Inject constructor(
         } else {
             watch.insertHistory(WatchHistoryEntity(itemId = target.itemId, episodeKey = target.episodeKey, mediaId = mediaId,
                 startedAt = now, watchedAt = now, positionMs = position, durationMs = duration, completed = completed))
-            if (++insertsSinceTrim >= 100) { watch.trimHistory(HISTORY_LIMIT); insertsSinceTrim = 0 }
+            if (insertsSinceTrim.incrementAndGet() >= 100) {
+                watch.trimHistory(HISTORY_LIMIT)
+                insertsSinceTrim.set(0)
+            }
         }
     }
 
@@ -159,12 +163,15 @@ class RoomWatchHistoryRepository @Inject constructor(
 
 /** Shared by the subtitle and audio repositories: the per-item track preference row. */
 @Singleton
-class TrackPreferenceStore @Inject constructor(db: YourStreamDatabase, private val clock: Clock) {
+class TrackPreferenceStore @Inject constructor(
+    private val db: YourStreamDatabase,
+    private val clock: Clock,
+) {
     private val tracks = db.trackDao()
 
     suspend fun get(itemId: Long): TrackPreference? = tracks.preference(itemId)?.toModel()
 
-    suspend fun update(itemId: Long, change: (TrackPreferenceEntity) -> TrackPreferenceEntity) {
+    suspend fun update(itemId: Long, change: (TrackPreferenceEntity) -> TrackPreferenceEntity) = db.withTransaction {
         val current = tracks.preference(itemId) ?: TrackPreferenceEntity(itemId, null, null, true, 0, clock.nowMillis())
         tracks.upsertPreference(change(current).copy(updatedAt = clock.nowMillis()))
     }
@@ -172,7 +179,7 @@ class TrackPreferenceStore @Inject constructor(db: YourStreamDatabase, private v
 
 @Singleton
 class RoomSubtitleRepository @Inject constructor(
-    db: YourStreamDatabase,
+    private val db: YourStreamDatabase,
     private val preferences: TrackPreferenceStore,
     private val clock: Clock,
 ) : SubtitleRepository {
@@ -188,7 +195,7 @@ class RoomSubtitleRepository @Inject constructor(
                 localPath = path, addedAt = clock.nowMillis()),
         )
 
-    override suspend fun replaceEmbedded(mediaId: Long, tracks: List<SubtitleTrack>) {
+    override suspend fun replaceEmbedded(mediaId: Long, tracks: List<SubtitleTrack>) = db.withTransaction {
         this.tracks.deleteEmbedded(mediaId)
         this.tracks.insertSubtitles(tracks.mapIndexed { i, t ->
             SubtitleTrackEntity(itemId = t.itemId, episodeId = t.episodeId, mediaId = null, forMediaId = mediaId, trackIndex = t.trackIndex ?: i,
@@ -207,7 +214,7 @@ class RoomSubtitleRepository @Inject constructor(
 
 @Singleton
 class RoomAudioTrackRepository @Inject constructor(
-    db: YourStreamDatabase,
+    private val db: YourStreamDatabase,
     private val preferences: TrackPreferenceStore,
 ) : AudioTrackRepository {
     private val tracks = db.trackDao()
@@ -217,7 +224,7 @@ class RoomAudioTrackRepository @Inject constructor(
         return (probed.ifEmpty { tracks.audioTracks(mediaId, AudioTrackSource.PARSED.name) }).map { it.toModel() }
     }
 
-    override suspend fun replaceProbed(mediaId: Long, tracks: List<AudioTrack>) {
+    override suspend fun replaceProbed(mediaId: Long, tracks: List<AudioTrack>) = db.withTransaction {
         this.tracks.deleteAudio(mediaId, AudioTrackSource.PROBED.name)
         this.tracks.insertAudio(tracks.mapIndexed { i, t ->
             AudioTrackEntity(mediaId = mediaId, trackIndex = t.trackIndex.takeIf { it >= 0 } ?: i, source = AudioTrackSource.PROBED.name,

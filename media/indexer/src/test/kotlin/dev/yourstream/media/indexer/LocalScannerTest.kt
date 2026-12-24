@@ -147,4 +147,26 @@ class LocalScannerTest {
         assertEquals(NetworkType.NOT_REQUIRED, c.requiredNetworkType)
         assertTrue(c.requiresBatteryNotLow())
     }
+
+    @Test
+    fun truncatedListingSkipsDeletionPass() = runTest {
+        files += file("1", "Vikram.2022.1080p.mkv")
+        files += file("2", "Jailer.2023.mkv")
+        scanner.scan(folder)
+
+        val truncatedLister = object : dev.yourstream.media.indexer.local.LocalFileLister {
+            override fun list(source: LocalSource) = listOf(files.first())
+            override fun listResult(source: LocalSource) =
+                dev.yourstream.media.indexer.local.LocalListResult(listOf(files.first()), truncated = true)
+        }
+        val truncatedScanner = LocalScanner(
+            env.db, env.store, truncatedLister,
+            env.normalizer, env.clock, NoOpLogger, emptySet(),
+        )
+        val run = truncatedScanner.scan(folder)
+        assertEquals(Outcome.COMPLETED, run.outcome)
+        assertEquals(0, run.mediaDeleted, "truncated listing must not delete unseen files")
+        val live = env.db.query("SELECT COUNT(*) FROM media WHERE chat_id = ${folder.id} AND is_deleted = 0", null).use { c -> c.moveToFirst(); c.getInt(0) }
+        assertEquals(2, live)
+    }
 }

@@ -21,5 +21,8 @@ class CatalogAddonsTest {
         assertNull(CatalogAddons.normalize("ftp://a.example.com"))
         assertNull(CatalogAddons.normalize("hello"))
         assertNull(CatalogAddons.normalize("  "))
+        assertEquals("https://a.example.com/x/manifest.json?token=abc", CatalogAddons.normalize("https://a.example.com/x?token=abc"))
+        assertEquals("https://a.example.com/x/manifest.json?token=abc", CatalogAddons.normalize("https://a.example.com/x/manifest.json?token=abc"))
+        assertEquals("https://a.example.com/x/configure?token=abc", CatalogAddons.configureUrl("https://a.example.com/x/manifest.json?token=abc"))
     }
 }

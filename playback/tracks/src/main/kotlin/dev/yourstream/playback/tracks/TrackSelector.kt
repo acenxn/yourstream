@@ -193,7 +193,7 @@ object TrackSelector {
             if (t.track.isHearingImpaired == sig.sdh) s += 1
             return s
         }
-        return tracks.map { it to score(it) }.filter { it.second > 0 }.maxWithOrNull(compareBy<Pair<AnalyzedTrack, Int>> { it.second }.thenByDescending { -it.first.track.index })?.first
+        return tracks.map { it to score(it) }.filter { it.second > 0 }.maxWithOrNull(compareBy<Pair<AnalyzedTrack, Int>> { it.second }.thenBy { -it.first.track.index })?.first
     }
 
     private fun describe(sig: TrackSignature) = listOfNotNull(sig.language?.let(LanguageCatalog::displayName), sig.label).joinToString(", ").ifEmpty { "track" }

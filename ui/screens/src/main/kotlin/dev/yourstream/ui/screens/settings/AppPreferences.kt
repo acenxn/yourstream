@@ -201,7 +201,9 @@ class AppPreferences @Inject constructor(@ApplicationContext context: Context) {
     /** Settings → Advanced → Reset: every choice back to its default. */
     fun reset() = update { AppSettings() }
 
-    fun update(change: (AppSettings) -> AppSettings) {
+    private val updateLock = Any()
+
+    fun update(change: (AppSettings) -> AppSettings) = synchronized(updateLock) {
         val s = change(_settings.value)
         prefs.edit()
             .putString("theme", s.theme.name)

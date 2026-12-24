@@ -34,7 +34,7 @@ object LanguageDetector {
         val declared = tracks.map { LanguageCatalog.normalizeCode(it.declaredLanguage) }
         val labels = tracks.map { labelLanguage(it.label) }
         // Several languages are present according to labels or the file name…
-        val distinctEvidence = (labels.filterNotNull() + if (type == TrackType.AUDIO) nameLanguages else emptyList()).toSet()
+        val distinctEvidence = (labels.filterNotNull() + nameLanguages).toSet()
         // …but every track carries the same tag: the tag is a muxer default, not information.
         val copiedDefault = tracks.size > 1 && declared.all { it != null && it == declared.first() } &&
             (distinctEvidence.size > 1 || (distinctEvidence.isNotEmpty() && declared.first() !in distinctEvidence))
@@ -57,19 +57,19 @@ object LanguageDetector {
             AnalyzedTrack(t, decided ?: DetectedLanguage.UNKNOWN)
         }.toMutableList()
 
-        if (type == TrackType.AUDIO) {
-            // Untrusted / unknown tracks get the file name's languages, in order, when the counts fit.
-            val weak = result.indices.filter { result[it].language.confidence < 0.5 }
-            val taken = result.filter { it.language.confidence >= 0.5 }.mapNotNull { it.language.code }.toSet()
-            val remaining = nameLanguages.filter { it !in taken }
-            if (weak.isNotEmpty() && remaining.size == weak.size) {
-                weak.forEachIndexed { k, idx ->
-                    result[idx] = result[idx].copy(language = DetectedLanguage(remaining[k], if (weak.size == 1) 0.6 else 0.5, LanguageSource.FILE_NAME_ORDER, "file name lists ${nameLanguages.joinToString("+")}"))
-                }
-            } else if (weak.size == 1 && tracks.size == 1 && nameLanguages.isEmpty() && result[0].language.code == null) {
-                LanguageCatalog.normalizeCode(context.originalLanguage)?.let { orig ->
-                    result[0] = result[0].copy(language = DetectedLanguage(orig, 0.4, LanguageSource.ORIGINAL_LANGUAGE, "title's original language"))
-                }
+        // Untrusted / unknown tracks embedded in the video get the file name's languages, in order, when the counts fit.
+        val fileTrackIndices = if (type == TrackType.AUDIO) result.indices.toList()
+        else result.indices.filter { result[it].track.origin == TrackOrigin.EMBEDDED }
+        val weak = fileTrackIndices.filter { result[it].language.confidence < 0.5 }
+        val taken = fileTrackIndices.map { result[it] }.filter { it.language.confidence >= 0.5 }.mapNotNull { it.language.code }.toSet()
+        val remaining = nameLanguages.filter { it !in taken }
+        if (weak.isNotEmpty() && remaining.size == weak.size) {
+            weak.forEachIndexed { k, idx ->
+                result[idx] = result[idx].copy(language = DetectedLanguage(remaining[k], if (weak.size == 1) 0.6 else 0.5, LanguageSource.FILE_NAME_ORDER, "file name lists ${nameLanguages.joinToString("+")}"))
+            }
+        } else if (type == TrackType.AUDIO && weak.size == 1 && tracks.size == 1 && nameLanguages.isEmpty() && result[0].language.code == null) {
+            LanguageCatalog.normalizeCode(context.originalLanguage)?.let { orig ->
+                result[0] = result[0].copy(language = DetectedLanguage(orig, 0.4, LanguageSource.ORIGINAL_LANGUAGE, "title's original language"))
             }
         }
         return result
@@ -87,14 +87,23 @@ object LanguageDetector {
         if (fileName.isNullOrBlank()) return null
         val base = fileName.substringBeforeLast('.')
         val parts = base.split('.', '_', '-', ' ').filter { it.isNotBlank() }
-        // Suffix tokens, skipping flags: name.ta.forced → ta
-        for (token in parts.asReversed().take(3)) {
-            if (token.lowercase() in SUFFIX_FLAGS) continue
+        // Suffix tokens, skipping flags: name.ta.forced → ta.
+        // "hi" is both Hindi (ISO 639-1) and Hearing Impaired: treat it as a flag only when
+        // another language token precedes it (e.g. movie.en.hi.srt → en, movie.hi.srt → hi).
+        var sawHi = false
+        for (token in parts.asReversed().take(4)) {
+            val low = token.lowercase()
+            if (low == "hi") {
+                sawHi = true
+                continue
+            }
+            if (low in SUFFIX_FLAGS) continue
             LanguageCatalog.findInText(token, allowTwoLetterCodes = true).singleOrNull()?.let { return it }
             break
         }
+        if (sawHi) return "hi"
         return LanguageCatalog.findInText(base).singleOrNull()
     }
 
-    private val SUFFIX_FLAGS = setOf("forced", "sdh", "cc", "hi", "full", "default", "sub", "subs", "subtitle", "subtitles")
+    private val SUFFIX_FLAGS = setOf("forced", "sdh", "cc", "full", "default", "sub", "subs", "subtitle", "subtitles")
 }

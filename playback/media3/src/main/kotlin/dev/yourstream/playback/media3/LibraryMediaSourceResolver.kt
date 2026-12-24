@@ -56,18 +56,18 @@ class LibraryMediaSourceResolver @Inject constructor(
     private suspend fun firstPlayable(target: PlaybackTarget, versions: List<MediaVersion>, excluded: Set<Long>): AppResult<PlayableMedia> {
         val candidates = rank(versions).filter { it.mediaId !in excluded }
         if (candidates.isEmpty()) return AppResult.Err(AppError.NotFound(if (excluded.isEmpty()) "No playable file for this title" else "No other version of this title"))
+        var firstNonNotFound: AppResult.Err? = null
         var last: AppResult.Err? = null
         for (v in candidates) {
             when (val r = resolveVersion(target, v)) {
                 is AppResult.Ok -> return r
                 is AppResult.Err -> {
                     last = r
-                    // Offline / Telegram unreachable: other versions will fail the same way.
-                    if (r.error !is AppError.NotFound) return r
+                    if (r.error !is AppError.NotFound && firstNonNotFound == null) firstNonNotFound = r
                 }
             }
         }
-        return last!!
+        return firstNonNotFound ?: last!!
     }
 
     private suspend fun resolveVersion(target: PlaybackTarget, version: MediaVersion): AppResult<PlayableMedia> {
@@ -101,22 +101,26 @@ class LibraryMediaSourceResolver @Inject constructor(
         val name = version.fileName.removeSuffix(".001")
         val missing = dev.yourstream.library.api.SplitFiles.missing(version.parts)
         if (missing.isNotEmpty()) {
-            return AppResult.Err(AppError.NotFound("$name is missing piece ${missing.joinToString(", ") { "%03d".format(it) }} in the chat, so it cannot be played"))
+            return AppResult.Err(AppError.NotFound("$name is missing piece ${missing.joinToString(", ") { "%03d".format(java.util.Locale.ROOT, it) }} in the chat, so it cannot be played"))
         }
+        var lookupErr: AppResult.Err? = null
         val found = when (val r = messages.lookupMessages(version.chatId, version.parts.map { it.messageId })) {
             is AppResult.Ok -> r.value.mapNotNull { (it as? MessageLookup.Found)?.message }.associateBy { it.messageId }
                 .mapValues { (_, m) -> m.media.file to m.media.mimeType }
-            is AppResult.Err -> version.parts.mapNotNull { p -> (storedFile(p.mediaId) as? AppResult.Ok)?.value?.let { p.messageId to it } }.toMap()
-                .ifEmpty { return r }
+            is AppResult.Err -> {
+                lookupErr = r
+                version.parts.mapNotNull { p -> (storedFile(p.mediaId) as? AppResult.Ok)?.value?.let { p.messageId to it } }.toMap()
+                    .ifEmpty { return r }
+            }
         }
         val pieces = version.parts.map { p ->
             val (file, _) = found[p.messageId]
-                ?: return AppResult.Err(AppError.NotFound("Piece ${"%03d".format(p.number)} of $name is no longer in the chat"))
+                ?: return lookupErr ?: AppResult.Err(AppError.NotFound("Piece ${"%03d".format(java.util.Locale.ROOT, p.number)} of $name is no longer in the chat"))
             if (!file.isDownloadingCompleted && !file.canBeDownloaded) {
-                return AppResult.Err(AppError.NotFound("Telegram can no longer download piece ${"%03d".format(p.number)} of $name"))
+                return AppResult.Err(AppError.NotFound("Telegram can no longer download piece ${"%03d".format(java.util.Locale.ROOT, p.number)} of $name"))
             }
             val size = file.size.takeIf { it > 0 } ?: p.sizeBytes.takeIf { it > 0 }
-                ?: return AppResult.Err(AppError.NotFound("The size of piece ${"%03d".format(p.number)} of $name is unknown"))
+                ?: return AppResult.Err(AppError.NotFound("The size of piece ${"%03d".format(java.util.Locale.ROOT, p.number)} of $name is unknown"))
             file to StreamPart(file.id, size, file.remoteUniqueId)
         }
         val first = pieces.first().first

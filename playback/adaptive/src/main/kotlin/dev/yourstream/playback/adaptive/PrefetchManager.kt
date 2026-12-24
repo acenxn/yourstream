@@ -3,8 +3,10 @@ package dev.yourstream.playback.adaptive
 import dev.yourstream.core.common.AppResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** A file that will probably be played next. */
 data class PrefetchCandidate(val fileId: Int, val sizeBytes: Long, val durationMs: Long?, val label: String)
@@ -79,23 +81,46 @@ class PrefetchManager(
     }
 
     /** The next file is now being played: whatever was prefetched gets used. */
-    @Synchronized fun onPlaying(fileId: Int) {
-        if (state.candidate?.fileId == fileId) state = state.copy(used = true)
-        job?.cancel(); job = null
+    fun onPlaying(fileId: Int) {
+        val idToCancel: Int?
+        synchronized(this) {
+            val prev = state
+            if (prev.candidate?.fileId == fileId) state = prev.copy(used = true)
+            job?.cancel(); job = null
+            idToCancel = activePrefetchFileId(prev)
+        }
+        if (idToCancel != null) scope.launch { governor.cancelPrefetch(idToCancel) }
     }
 
     /** A new file started playing: forget the previous decision (the next item is different now). */
-    @Synchronized fun reset() {
-        job?.cancel(); job = null
-        resolved = false
-        state = PrefetchState()
+    fun reset() {
+        val idToCancel: Int?
+        synchronized(this) {
+            val prev = state
+            job?.cancel(); job = null
+            resolved = false
+            state = PrefetchState()
+            idToCancel = activePrefetchFileId(prev)
+        }
+        if (idToCancel != null) scope.launch { governor.cancelPrefetch(idToCancel) }
     }
 
     /** Playback session ends or switches elsewhere: stop prefetching (prefetched bytes stay in the cache). */
-    @Synchronized fun cancel() {
-        job?.cancel(); job = null
-        state.candidate?.let { c -> scope.launch { if (state.status == PrefetchStatus.HEAD || state.status == PrefetchStatus.TAIL) governor.cancelDownload(c.fileId) } }
+    fun cancel() = cancel(scope)
+
+    /** Stops prefetching and runs governor download cancellation on [cleanupScope] (useful when [scope] is being cancelled). */
+    fun cancel(cleanupScope: CoroutineScope) {
+        val idToCancel: Int?
+        synchronized(this) {
+            val prev = state
+            job?.cancel(); job = null
+            idToCancel = activePrefetchFileId(prev)
+        }
+        if (idToCancel != null) cleanupScope.launch { governor.cancelPrefetch(idToCancel) }
     }
+
+    private fun activePrefetchFileId(s: PrefetchState): Int? =
+        s.candidate?.fileId?.takeIf { s.status == PrefetchStatus.HEAD || s.status == PrefetchStatus.TAIL }
 
     private suspend fun run() {
         val candidate = if (!resolved) provider.next().also { resolved = true } else state.candidate
@@ -117,20 +142,36 @@ class PrefetchManager(
     /** Downloads [offset, offset+length) at prefetch priority, pausing while not allowed. */
     private suspend fun fetch(fileId: Int, offset: Long, length: Long, status: PrefetchStatus): Boolean {
         var requested = false
-        while (true) {
-            val have = (governor.downloadedPrefixSize(fileId, offset) as? AppResult.Ok)?.value ?: 0
-            if (have >= length) return true
-            if (!allowed || governor.isPrefetchPaused) {
-                if (requested) { governor.cancelDownload(fileId); requested = false }
-                state = state.copy(status = PrefetchStatus.PAUSED, reason = if (governor.isPrefetchPaused) "paused by playback" else "not allowed now")
-            } else if (!requested || !isActive(fileId)) {
-                when (val r = governor.download(fileId, config.priority, offset + have, length - have)) {
-                    is AppResult.Ok -> { requested = true; state = state.copy(status = status, reason = null) }
-                    is AppResult.Err -> { requested = false; state = state.copy(status = PrefetchStatus.PAUSED, reason = r.error.message) }
+        try {
+            while (true) {
+                if (!allowed || governor.isPrefetchPaused) {
+                    if (requested) { governor.cancelPrefetch(fileId); requested = false }
+                    state = state.copy(status = PrefetchStatus.PAUSED, reason = if (governor.isPrefetchPaused) "paused by playback" else "not allowed now")
+                    delay(config.pollMs)
+                    continue
                 }
-                if (governor.prefetchBudgetLeft <= 0) { state = state.copy(status = PrefetchStatus.DONE, reason = "budget used"); return false }
+                val have = (governor.downloadedPrefixSize(fileId, offset) as? AppResult.Ok)?.value ?: 0
+                if (have >= length) {
+                    requested = false
+                    return true
+                }
+                if (!requested || !isActive(fileId)) {
+                    when (val r = governor.download(fileId, config.priority, offset + have, length - have)) {
+                        is AppResult.Ok -> { requested = true; state = state.copy(status = status, reason = null) }
+                        is AppResult.Err -> { requested = false; state = state.copy(status = PrefetchStatus.PAUSED, reason = r.error.message) }
+                    }
+                    if (governor.prefetchBudgetLeft <= 0) {
+                        if (requested) { governor.cancelPrefetch(fileId); requested = false }
+                        state = state.copy(status = PrefetchStatus.DONE, reason = "budget used")
+                        return false
+                    }
+                }
+                delay(config.pollMs)
             }
-            delay(config.pollMs)
+        } finally {
+            if (requested) {
+                withContext(NonCancellable) { governor.cancelPrefetch(fileId) }
+            }
         }
     }
 

@@ -51,6 +51,11 @@ class MediaClassifierAndTextTest {
         // Quotes and stars are dropped; lower-case "or" is a plain word, not an FTS operator.
         assertEquals("a* or* b*", SearchText.ftsQuery("a\" OR b*"))
         assertNull(SearchText.ftsQuery("  -- ** "))
+        // Standalone combining marks must not produce malformed FTS4 tokens.
+        assertNull(SearchText.ftsQuery("\u0301"))
+        assertNull(SearchText.ftsQuery("\u0301\u0308 \u093E"))
+        assertEquals("foo* bar*", SearchText.ftsQuery("foo \u0301 bar"))
+        assertEquals("விக்ரம்*", SearchText.ftsQuery("விக்ரம்"))
     }
 
     @Test

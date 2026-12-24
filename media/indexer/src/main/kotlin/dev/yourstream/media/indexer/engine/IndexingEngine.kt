@@ -74,8 +74,8 @@ class IndexingEngine @Inject constructor(
 
     private inner class Run(val chatId: Long, val chatTitle: String?, val mode: IndexMode, val deadline: Long) {
         val startedAt = clock.nowMillis()
-        var phase = IndexPhase.HEAD
-        var filter: MediaSearchFilter? = null
+        @Volatile var phase = IndexPhase.HEAD
+        @Volatile var filter: MediaSearchFilter? = null
         var pages = 0
         var seen = 0
         var added = 0
@@ -179,6 +179,7 @@ class IndexingEngine @Inject constructor(
         if (result.outcome == Outcome.COMPLETED) store.markIndexed(result.chatId)
         store.setState(result.chatId, state, result.error.takeIf { state == IndexState.FAILED || state == IndexState.RECOVERING })
         tracker.clear(result.chatId)
+        tracker.consumeStopRequest(result.chatId)
         if (result.mediaAdded + result.mediaUpdated + result.mediaDeleted > 0) listeners.forEach { it.onIndexChanged() }
     }
 
@@ -187,7 +188,7 @@ class IndexingEngine @Inject constructor(
     private suspend fun scanFilter(run: Run, filter: MediaSearchFilter): Unit = coroutineScope {
         run.filter = filter
         var cursor = store.cursor(run.chatId, filter)
-        val context = contextFinder()
+        val context = contextFinder(run)
 
         // HEAD: newest → previous high-water mark. Only new messages are written. Also runs
         // when a finished backfill found nothing (mark 0), or new media of an empty filter
@@ -203,8 +204,8 @@ class IndexingEngine @Inject constructor(
                 val fresh = page.messages.filter { it.messageId > boundary }
                 maxSeen = maxOf(maxSeen, page.messages.maxOfOrNull { it.messageId } ?: 0)
                 write(run, filter, page, normalize(run, page.messages, fresh, context), cursor = null)
-                // Stop as soon as the page reaches already indexed territory.
-                if (page.messages.isEmpty() || page.nextFromMessageId == 0L || page.nextFromMessageId <= boundary || fresh.size < page.messages.size) break
+                // Stop as soon as pagination ends or the page reaches already indexed territory.
+                if (page.nextFromMessageId == 0L || page.nextFromMessageId == from || page.nextFromMessageId <= boundary || fresh.size < page.messages.size) break
                 from = page.nextFromMessageId
                 delay(config.pageDelay)
             }
@@ -223,7 +224,7 @@ class IndexingEngine @Inject constructor(
             // and tells how big the chat is.
             run.checkBudget()
             val page = fetchPage(run, filter, 0)
-            val done = page.nextFromMessageId == 0L || page.messages.isEmpty()
+            val done = page.nextFromMessageId == 0L
             cursor = cursor.copy(
                 newestMessageId = if (cursor.newestMessageId == 0L) page.messages.maxOfOrNull { it.messageId } ?: 0 else cursor.newestMessageId,
                 backfillFromMessageId = if (done) 0 else page.nextFromMessageId,
@@ -253,11 +254,11 @@ class IndexingEngine @Inject constructor(
         while (true) {
             run.checkBudget()
             val page = pending.await()
-            if (page.nextFromMessageId != 0L && page.messages.isNotEmpty()) {
+            val done = page.nextFromMessageId == 0L || page.nextFromMessageId == from
+            if (!done) {
                 val next = page.nextFromMessageId
                 pending = async { delay(config.pageDelay); fetchPage(run, filter, next) }
             }
-            val done = page.nextFromMessageId == 0L || page.messages.isEmpty()
             cursor = cursor.copy(
                 backfillFromMessageId = if (done) 0 else page.nextFromMessageId,
                 backfillComplete = done,
@@ -283,9 +284,10 @@ class IndexingEngine @Inject constructor(
         val left = if (cursor.newestMessageId > 0) cursor.estimatedTotal * (from.toDouble() / cursor.newestMessageId) else cursor.estimatedTotal.toDouble()
         if (left < config.segmentThreshold) return emptyList()
         // TDLib's message ids are Telegram's message numbers × 2^20, and it refuses a starting id
-        // off that grid: boundaries are cut in message numbers and turned back into ids.
-        val unit = if (from >= TDLIB_ID_UNIT && from % TDLIB_ID_UNIT == 0L) TDLIB_ID_UNIT else 1L
+        // off that grid: align any TDLib-range id onto the 2^20 grid instead of falling back to 1.
+        val unit = if (from >= TDLIB_ID_UNIT) TDLIB_ID_UNIT else 1L
         val n = from / unit
+        if (n <= k) return emptyList()
         return (0 until k).map { i ->
             val top = (n - n * i / k) * unit
             val lower = if (i == k - 1) 0 else (n - n * (i + 1) / k) * unit
@@ -299,12 +301,13 @@ class IndexingEngine @Inject constructor(
     private suspend fun scanSegment(run: Run, filter: MediaSearchFilter, start: ScanCursor): Unit = coroutineScope {
         val lower = start.segmentLowerBound ?: 0
         var segment = start
-        var pending = async { fetchPage(run, filter, segment.backfillFromMessageId) }
+        var from = segment.backfillFromMessageId
+        var pending = async { fetchPage(run, filter, from) }
         while (true) {
             run.checkBudget()
             val page = pending.await()
             val inRange = page.messages.filter { it.messageId > lower }
-            val done = page.messages.isEmpty() || page.nextFromMessageId == 0L || page.nextFromMessageId <= lower || inRange.size < page.messages.size
+            val done = page.nextFromMessageId == 0L || page.nextFromMessageId == from || page.nextFromMessageId <= lower || inRange.size < page.messages.size
             if (!done) {
                 val next = page.nextFromMessageId
                 pending = async { delay(config.pageDelay); fetchPage(run, filter, next) }
@@ -314,6 +317,7 @@ class IndexingEngine @Inject constructor(
             // ranges would otherwise each wait on extra history requests.
             write(run, filter, page.copy(messages = inRange), normalize(run, inRange, inRange, null), segment)
             if (done) break
+            from = page.nextFromMessageId
         }
     }
 
@@ -355,14 +359,25 @@ class IndexingEngine @Inject constructor(
             val first = normalizer.normalize(m, run.chatTitle, albums[m.albumId], stored[m.messageId]) ?: return@mapNotNull null
             if (!config.contextLookups || context == null || !first.needsContext) return@mapNotNull first
             when (val post = context.find(run.chatId, m.messageId, m.date)) {
-                null -> first // the chat could not be read now: looked up again on a later run
+                null -> {
+                    run.checkBudget()
+                    first // the chat could not be read now: looked up again on a later run
+                }
                 "" -> first.copy(contextCaption = "")
                 else -> normalizer.normalize(m, run.chatTitle, albums[m.albumId], post) ?: first
             }
         }
     }
 
-    private fun contextFinder() = ContextFinder({ chat, from -> messages.history(chat, from, config.pageSize) })
+    private fun contextFinder(run: Run) = ContextFinder({ chat, from ->
+        try {
+            AppResult.Ok(withRetry(run, "history") { gate.withPermit { messages.history(chat, from, config.pageSize) } })
+        } catch (e: RetryLater) {
+            AppResult.Err(e.error)
+        } catch (e: Fatal) {
+            AppResult.Err(e.error)
+        }
+    })
 
     /**
      * Files already in the index without a title of their own whose post above was never looked
@@ -370,7 +385,7 @@ class IndexingEngine @Inject constructor(
      * [max] per run. Their titles change in place; the library regroups them when the run ends.
      */
     private suspend fun backfillTitles(run: Run, max: Int) {
-        val finder = contextFinder()
+        val finder = contextFinder(run)
         var before = Long.MAX_VALUE
         var done = 0
         while (done < max) {
@@ -379,19 +394,40 @@ class IndexingEngine @Inject constructor(
             if (files.isEmpty()) return
             run.phase = IndexPhase.TITLES
             run.filter = null
-            for (f in files) {
-                val post = finder.find(run.chatId, f.messageId, f.messageDate) ?: return
-                store.applyContext(f, post)
-                run.lock.withLock { if (post.isNotEmpty()) run.updated++ }
+            val resolved = ArrayList<Pair<dev.yourstream.media.indexer.store.UntitledFile, String>>(files.size)
+            var budgetHit = false
+            var failed = false
+            try {
+                for (f in files) {
+                    run.checkBudget()
+                    val post = finder.find(run.chatId, f.messageId, f.messageDate)
+                    if (post == null) {
+                        run.checkBudget()
+                        failed = true
+                        break
+                    }
+                    resolved += f to post
+                }
+            } catch (_: BudgetExhausted) {
+                budgetHit = true
             }
+            if (resolved.isNotEmpty()) {
+                store.applyContexts(resolved)
+                val updatedCount = resolved.count { it.second.isNotEmpty() }
+                run.lock.withLock {
+                    run.updated += updatedCount
+                    run.publish()
+                }
+            }
+            if (budgetHit) throw BudgetExhausted()
+            if (failed) return
             before = files.last().messageId
             done += files.size
-            run.lock.withLock { run.publish() }
         }
     }
 
     private suspend fun fetchPage(run: Run, filter: MediaSearchFilter, from: Long): MediaMessagePage =
-        withRetry("searchMedia") { gate.withPermit { messages.searchMedia(run.chatId, filter, from, config.pageSize) } }
+        withRetry(run, "searchMedia") { gate.withPermit { messages.searchMedia(run.chatId, filter, from, config.pageSize) } }
 
     // ---------------- deletion check ----------------
 
@@ -408,7 +444,7 @@ class IndexingEngine @Inject constructor(
                 store.setVerifyCursor(run.chatId, 0, finished = true)
                 return
             }
-            val lookups = withRetry("lookupMessages") { gate.withPermit { messages.lookupMessages(run.chatId, ids) } }
+            val lookups = withRetry(run, "lookupMessages") { gate.withPermit { messages.lookupMessages(run.chatId, ids) } }
             val gone = lookups.filter { it is MessageLookup.Missing || it is MessageLookup.NoMedia }.map { it.messageId }
             val alive = lookups.filterIsInstance<MessageLookup.Found>()
             // Re-upsert the living: catches replaced files and refreshes session file ids.
@@ -437,7 +473,7 @@ class IndexingEngine @Inject constructor(
 
     // ---------------- retry policy ----------------
 
-    private suspend fun <T> withRetry(operation: String, block: suspend () -> AppResult<T>): T {
+    private suspend fun <T> withRetry(run: Run, operation: String, block: suspend () -> AppResult<T>): T {
         var attempt = 0
         var floodWaited = 0L
         while (true) {
@@ -445,11 +481,13 @@ class IndexingEngine @Inject constructor(
                 is AppResult.Ok -> { gate.onSuccess(); return result.value }
                 is AppResult.Err -> when (val error = result.error) {
                     is AppError.RateLimited -> {
-                        gate.onFlood()
-                        val wait = maxOf(1, error.retryAfterSeconds).seconds
-                        if (wait > config.maxInlineFloodWait || floodWaited > config.maxInlineFloodWait.inWholeSeconds * 3) {
+                        val waitSeconds = maxOf(1, error.retryAfterSeconds)
+                        gate.onFlood(waitSeconds)
+                        val wait = waitSeconds.seconds
+                        if (wait > config.maxInlineFloodWait || floodWaited + wait.inWholeSeconds > config.maxInlineFloodWait.inWholeSeconds * 3) {
                             throw RetryLater(error)
                         }
+                        run.checkBudget()
                         logger.w(TAG, "$operation: flood wait $wait")
                         floodWaited += wait.inWholeSeconds
                         delay(wait)

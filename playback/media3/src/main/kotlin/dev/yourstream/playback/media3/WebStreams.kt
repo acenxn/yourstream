@@ -83,9 +83,11 @@ class WebStreams @Inject constructor(@ApplicationContext private val context: Co
             .build()
     }
 
-    private val cache: SimpleCache by lazy {
-        SimpleCache(File(context.cacheDir, "stream-cache"), LeastRecentlyUsedCacheEvictor(CACHE_BYTES), StandaloneDatabaseProvider(context))
+    private val cacheDir: File get() = File(context.cacheDir, "stream-cache")
+    private val cacheLazy = lazy {
+        SimpleCache(cacheDir, LeastRecentlyUsedCacheEvictor(CACHE_BYTES), StandaloneDatabaseProvider(context))
     }
+    private val cache: SimpleCache by cacheLazy
 
     /** Reads a stream with the request headers its add-on asked for (User-Agent, Referer, …). */
     fun dataSourceFactory(headers: Map<String, String>): DataSource.Factory {
@@ -101,13 +103,26 @@ class WebStreams @Inject constructor(@ApplicationContext private val context: Co
 
     /** Deletes what was cached of web streams (signing out, clearing storage). Not while one plays. */
     fun clearCache() {
-        cache.keys.toList().forEach { key -> runCatching { cache.removeResource(key) } }
+        if (cacheLazy.isInitialized()) {
+            cache.keys.toList().forEach { key -> runCatching { cache.removeResource(key) } }
+        } else {
+            val dir = cacheDir
+            if (dir.exists()) {
+                dir.listFiles()?.forEach { runCatching { it.deleteRecursively() } }
+            }
+        }
     }
 
     /** Starts after 1.5 s (3 s after a stall); buffers up to [aheadMs] (Settings → Playback → Buffer). */
-    fun loadControl(aheadMs: Int = 120_000): LoadControl = DefaultLoadControl.Builder()
-        .setBufferDurationsMs(minOf(30_000, aheadMs), aheadMs.coerceAtLeast(15_000), 1_500, 3_000)
-        .build()
+    fun loadControl(aheadMs: Int = 120_000): LoadControl {
+        val maxMs = aheadMs.coerceAtLeast(15_000)
+        val minMs = aheadMs.coerceIn(3_000, 30_000).coerceAtMost(maxMs)
+        val startMs = minOf(1_500, minMs)
+        val rebufferMs = minOf(3_000, minMs)
+        return DefaultLoadControl.Builder()
+            .setBufferDurationsMs(minMs, maxMs, startMs, rebufferMs)
+            .build()
+    }
 
     fun player(mediaSourceFactory: MediaSource.Factory, loadControl: LoadControl = loadControl()): ExoPlayer =
         ExoPlayer.Builder(context, playerRenderers(context))

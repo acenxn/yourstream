@@ -97,8 +97,9 @@ class SeekManager(
     private fun apply(positionMs: Long, now: Long) {
         lastAppliedAt = now
         stats = stats.copy(applied = stats.applied + 1)
+        governor?.markPrefetchPaused(PAUSE_REASON)
         scope.launch {
-            governor?.pausePrefetch(PAUSE_REASON)
+            governor?.cancelActivePrefetches()
             val cancelled = onFocus()
             if (cancelled > 0) synchronized(this@SeekManager) { stats = stats.copy(focusCancelled = stats.focusCancelled + cancelled) }
         }

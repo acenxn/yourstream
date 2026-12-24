@@ -27,6 +27,7 @@ class TorrentDataSourceTest {
         override val key = "aabbccddeeff00112233445566778899aabbccdd"
         val available = AtomicLong(0)
         @Volatile var failure: IOException? = null
+        @Volatile override var isClosed: Boolean = false
         val waits = AtomicLong(0)
 
         override fun awaitReadable(position: Long): Long {
@@ -97,9 +98,17 @@ class TorrentDataSourceTest {
     }
 
     @Test
-    fun closedStreamsCannotBeOpened() {
+    fun closedStreamsCannotBeOpenedAndStopReadingImmediately() {
         val ds = TorrentDataSource { null }
         assertFailsWith<DataSourceException> { ds.open(spec()) }
         assertEquals("aabbccddeeff00112233445566778899aabbccdd", TorrentUri.key(TorrentUri.of("AABBCCDDEEFF00112233445566778899AABBCCDD", "a b.mkv")))
+
+        val s = source()
+        val openDs = TorrentDataSource { s }
+        openDs.open(spec())
+        s.isClosed = true
+        val e = assertFailsWith<DataSourceException> { openDs.read(ByteArray(10), 0, 10) }
+        assertTrue(e.cause is TorrentException)
+        openDs.close()
     }
 }
