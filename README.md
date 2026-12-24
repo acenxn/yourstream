@@ -2,7 +2,7 @@
 
 # 🎬 YourStream
 
-**Your Telegram videos and the files on your phone, as one private movie & series library, on Android and Windows.**
+**Your Telegram videos and the files on your phone, as one private movie & series library, on Android.**
 
 Posters, episodes, resume and smart playback, streamed straight from Telegram. Data saver, Stremio / Nuvio add-ons. No uploads, no tracking.
 
@@ -17,13 +17,11 @@ Posters, episodes, resume and smart playback, streamed straight from Telegram. D
 ![Media3](https://img.shields.io/badge/Media3-ExoPlayer-FF6F00?style=flat-square&logo=youtube&logoColor=white)
 ![TDLib](https://img.shields.io/badge/Telegram-TDLib-26A5E4?style=flat-square&logo=telegram&logoColor=white)
 ![Android TV](https://img.shields.io/badge/Android%20TV-ready-000000?style=flat-square&logo=androidtv&logoColor=white)
-![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=flat-square&logo=windows&logoColor=white)
 ![4K](https://img.shields.io/badge/4K-supported-E50914?style=flat-square)
 
 [📥 Download](https://github.com/Deepakraj1207/yourstream/releases/latest) ·
 [✨ Features](#-features) ·
 [📸 Screenshots](#-screenshots) ·
-[🪟 Windows](#-windows-app) ·
 [🔒 Privacy](#-privacy) ·
 [🛠️ Build](#️-build-from-source) ·
 [📚 Docs](#-documentation)
@@ -119,21 +117,6 @@ Posters, episodes, resume and smart playback, streamed straight from Telegram. D
 
 ---
 
-## 🪟 Windows app
-
-YourStream for **Windows 10 / 11**, with the same library, add-ons and account:
-
-- 🖥️ **A desktop layout like Nuvio's**: a floating sidebar (Home · Search · Library · Settings), a big **Home carousel**, rows for *Continue watching*, *Recently added* and every add-on catalog with *See all*, and title pages with the artwork across the window, season pills and episode cards.
-- 🔎 **Search** your Telegram titles and every add-on at once, one row per add-on.
-- ▶️ **A full player** (VLC inside the installer): audio and subtitle tracks by language, sources, speed, aspect, and a **keyboard shortcut for every option**: Space play/pause, ←/→ 10 s, ↑/↓ volume, A audio, S subtitles, F fullscreen, N next episode, ? all keys.
-- 💾 **Data saver**, **Clear cache** and *Storage & cache* sizes, as on Android.
-- 🌸 **Manga** or **Classic** style, dark or light.
-- 🔄 **Updates itself** from the latest release, checked against its checksum.
-
-Install: [below](#-install). Details and what is not there yet: [`docs/WINDOWS.md`](docs/WINDOWS.md).
-
----
-
 ## 🔒 Privacy
 
 > [!NOTE]
@@ -164,13 +147,7 @@ Full details: [`docs/SECURITY_REVIEW.md`](docs/SECURITY_REVIEW.md).
 
 3. Open it and allow **"Install unknown apps"** when asked. On a TV: `adb install YourStream-*.apk`.
 
-### 🪟 Windows
-
-Download **`YourStream-…-windows-x64.msi`** from the same release and run it (per-user install,
-no administrator rights; VLC comes inside). If Windows SmartScreen warns, choose *More info → Run
-anyway*: the installer is not code-signed. Details: [`docs/WINDOWS.md`](docs/WINDOWS.md).
-
-🔄 **Updates come by themselves** on both: Android downloads only the APK for your device, Windows the new installer, each checked against the release's checksums before installing.
+🔄 **Updates come by themselves**: the app downloads only the APK for your device, checked against the release's checksums before installing.
 
 ---
 
@@ -203,14 +180,14 @@ cp secrets.properties.example secrets.properties   # add your Telegram api_id / 
  └─────────────────────────────────────────────────────────────┘
 ```
 
-**Stack:** Kotlin · Jetpack Compose (Material 3, Compose for TV) · Hilt · Room · WorkManager · Media3 / ExoPlayer · TDLib · Coil · OkHttp · libtorrent4j · FFmpeg audio decoder. **Windows:** Compose for Desktop · VLC (vlcj) · the same plain-Kotlin modules (Telegram, indexing, metadata, add-ons, streaming).
+**Stack:** Kotlin · Jetpack Compose (Material 3, Compose for TV) · Hilt · Room · WorkManager · Media3 / ExoPlayer · TDLib · Coil · OkHttp · libtorrent4j · FFmpeg audio decoder.
 40 Gradle modules; details in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ---
 
 ## 🧪 Quality
 
-- ✅ **700+ JVM tests** (Robolectric, real Room databases, Media3 against simulated Telegram files), lint, a debug build and a minified release build on **every push**, plus the Windows app's tests (real VLC, real TDLib) and its installer on a Windows machine.
+- ✅ **700+ JVM tests** (Robolectric, real Room databases, Media3 against simulated Telegram files), lint, a debug build and a minified release build on **every push**.
 - 🔐 Releases are **signed with one pinned key**, and CI checks every APK's certificate before publishing.
 - 📋 What still needs a real phone is listed, with step-by-step checks, in [`docs/IMPLEMENTATION_PROGRESS.md`](docs/IMPLEMENTATION_PROGRESS.md).
 
@@ -226,7 +203,6 @@ cp secrets.properties.example secrets.properties   # add your Telegram api_id / 
 | 🔑 | Telegram sign-in and sign-out | [TELEGRAM_SETUP](docs/TELEGRAM_SETUP.md) |
 | 📂 | Indexing and file names | [INDEXING](docs/INDEXING.md) · [PARSER](docs/PARSER.md) · [LOCAL_MEDIA](docs/LOCAL_MEDIA.md) |
 | 🎞️ | Library, metadata, catalogs | [LIBRARY](docs/LIBRARY.md) · [METADATA](docs/METADATA.md) · [CATALOGS](docs/CATALOGS.md) |
-| 🪟 | Windows app | [WINDOWS](docs/WINDOWS.md) |
 | ▶️ | Playback, streams, data saver | [PLAYBACK](docs/PLAYBACK.md) · [ADAPTIVE_STREAMING](docs/ADAPTIVE_STREAMING.md) · [TRACKS](docs/TRACKS.md) · [STREAMS](docs/STREAMS.md) |
 | 🔎 | Search, assistant, watch | [SEARCH](docs/SEARCH.md) · [ASSISTANT](docs/ASSISTANT.md) · [WATCH](docs/WATCH.md) |
 | 🎨 | UI, UX, accessibility | [UI](docs/UI.md) · [UX](docs/UX.md) |
