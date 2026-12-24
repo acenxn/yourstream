@@ -48,7 +48,16 @@ object HttpClients {
             .build()
     }
 
-    /** A client per provider (its own plugins/headers) over the shared engine. [engine] is injectable for tests (Ktor MockEngine). */
+    private val sharedEngine: HttpClientEngine by lazy {
+        OkHttp.create { preconfigured = sharedOkHttp }
+    }
+
+    /**
+     * A client per provider (its own plugins/headers) over the shared engine. Passing the shared
+     * [HttpClientEngine] instance keeps `manageEngine = false`, so closing a short-lived client
+     * (e.g. add-on probe or TMDB key check) never shuts down [sharedOkHttp]'s executor.
+     * [engine] is injectable for tests (Ktor MockEngine).
+     */
     fun create(engine: HttpClientEngine? = null, userAgent: String = "YourStream/0.1"): HttpClient {
         val configure: io.ktor.client.HttpClientConfig<*>.() -> Unit = {
             expectSuccess = false
@@ -60,10 +69,7 @@ object HttpClients {
             }
             defaultRequest { headers.append("User-Agent", userAgent) }
         }
-        return if (engine != null) HttpClient(engine, configure) else HttpClient(OkHttp) {
-            engine { preconfigured = sharedOkHttp }
-            configure()
-        }
+        return HttpClient(engine ?: sharedEngine, configure)
     }
 }
 

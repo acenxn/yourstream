@@ -104,4 +104,38 @@ class NetworkFixesTest {
         assertNull(after.lastError)
         assertTrue(health.canCall("tmdb"))
     }
+
+    @Test
+    fun closingOneDefaultClientDoesNotShutDownSharedEngine() = runTest {
+        val server = java.net.ServerSocket(0)
+        val port = server.localPort
+        val acceptThread = Thread {
+            runCatching {
+                repeat(2) {
+                    server.accept().use { sock ->
+                        val reader = sock.getInputStream().bufferedReader()
+                        while (reader.readLine().orEmpty().isNotEmpty()) Unit
+                        val body = "{\"ok\":true}"
+                        val resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body"
+                        sock.getOutputStream().write(resp.toByteArray())
+                        sock.getOutputStream().flush()
+                    }
+                }
+            }
+        }.apply { isDaemon = true; start() }
+        try {
+            val probe = HttpClients.create()
+            val first = probe.getJson("http://127.0.0.1:$port/manifest.json", JsonElement.serializer())
+            assertIs<AppResult.Ok<JsonElement>>(first)
+            probe.close()
+
+            val addon = HttpClients.create()
+            val second = addon.getJson("http://127.0.0.1:$port/manifest.json", JsonElement.serializer())
+            assertIs<AppResult.Ok<JsonElement>>(second)
+            addon.close()
+        } finally {
+            server.close()
+            acceptThread.join(1_000)
+        }
+    }
 }
