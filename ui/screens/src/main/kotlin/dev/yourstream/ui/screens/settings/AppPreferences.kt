@@ -157,6 +157,12 @@ data class AppSettings(
     val streamBufferSeconds: Int = 120,
     /** Audio: the app's FFmpeg decoders before the device's own (for films that play without sound). */
     val appAudioDecodersFirst: Boolean = false,
+    /** Match display refresh rate seamlessly to video frame rate when supported. */
+    val matchFrameRate: Boolean = true,
+    /** Route Dolby Vision to HEVC/AVC base-layer decoders when needed. */
+    val dolbyVisionFallback: Boolean = false,
+    /** Strip dynamic HDR10+ SEI metadata for incompatible decoders. */
+    val maskHdr10Plus: Boolean = false,
     /** Data saver: off, on mobile data, or always (see [dev.yourstream.playback.stream.DataSaver]). */
     val dataSaver: dev.yourstream.playback.stream.DataSaver.Mode = dev.yourstream.playback.stream.DataSaver.Mode.OFF,
 ) {
@@ -196,6 +202,9 @@ class AppPreferences @Inject constructor(@ApplicationContext context: Context) {
         dev.yourstream.core.network.SecureDns.fallback = s.secureDnsFallback
         dev.yourstream.ui.core.ImageRouting.useProxies = s.imageProxies
         dev.yourstream.playback.media3.PlayerDecoders.appAudioFirst = s.appAudioDecodersFirst
+        dev.yourstream.playback.media3.PlayerDecoders.matchFrameRate = s.matchFrameRate
+        dev.yourstream.playback.media3.PlayerDecoders.dolbyVisionFallback = s.dolbyVisionFallback
+        dev.yourstream.playback.media3.PlayerDecoders.maskHdr10Plus = s.maskHdr10Plus
     }
 
     /** Settings → Advanced → Reset: every choice back to its default. */
@@ -259,6 +268,9 @@ class AppPreferences @Inject constructor(@ApplicationContext context: Context) {
             .putBoolean("home_catalogs", s.homeRows.catalogs)
             .putInt("stream_buffer", s.streamBufferSeconds)
             .putBoolean("ffmpeg_first", s.appAudioDecodersFirst)
+            .putBoolean("match_frame_rate", s.matchFrameRate)
+            .putBoolean("dv_fallback", s.dolbyVisionFallback)
+            .putBoolean("mask_hdr10_plus", s.maskHdr10Plus)
             .putString("data_saver", s.dataSaver.name)
             .apply()
         apply(s)
@@ -345,6 +357,9 @@ class AppPreferences @Inject constructor(@ApplicationContext context: Context) {
         ),
         streamBufferSeconds = prefs.getInt("stream_buffer", 120).takeIf { it in AppSettings.BUFFER_OPTIONS } ?: 120,
         appAudioDecodersFirst = prefs.getBoolean("ffmpeg_first", false),
+        matchFrameRate = prefs.getBoolean("match_frame_rate", true),
+        dolbyVisionFallback = prefs.getBoolean("dv_fallback", false),
+        maskHdr10Plus = prefs.getBoolean("mask_hdr10_plus", false),
         dataSaver = enumOr(prefs.getString("data_saver", null), dev.yourstream.playback.stream.DataSaver.Mode.OFF),
     )
 }

@@ -24,16 +24,49 @@ internal class LocalPartReader(
     private var path: String? = null
     private var raf: RandomAccessFile? = null
     private var directBroken = !config.directFileReads
+    private val readBuf = ByteArray(READ_AHEAD_BYTES)
+    private var bufStart = -1L
+    private var bufLen = 0
 
     var directReads = 0L; private set
     var partReads = 0L; private set
 
-    /** Reads up to [length] bytes known to be downloaded at [position]; returns the count (> 0). */
-    suspend fun read(currentPath: String?, position: Long, buffer: ByteArray, offset: Int, length: Int): Int {
+    /**
+     * Reads up to [length] bytes known to be downloaded at [position]; returns the count (> 0).
+     * [availableBytes] bounds read-ahead so sparse TDLib files are never read past confirmed data.
+     */
+    suspend fun read(
+        currentPath: String?,
+        position: Long,
+        buffer: ByteArray,
+        offset: Int,
+        length: Int,
+        availableBytes: Int = length,
+    ): Int {
+        if (length == 0) return 0
+        if (bufLen > 0 && currentPath == path && position >= bufStart && position < bufStart + bufLen) {
+            val inBuf = (position - bufStart).toInt()
+            val n = minOf(length, bufLen - inBuf)
+            System.arraycopy(readBuf, inBuf, buffer, offset, n)
+            return n
+        }
         if (!directBroken && currentPath != null) {
             try {
-                val n = direct(currentPath, position, buffer, offset, length)
-                if (n > 0) { directReads++; return n }
+                if (length < readBuf.size && availableBytes > length) {
+                    val fillLen = minOf(readBuf.size, availableBytes)
+                    val got = direct(currentPath, position, readBuf, 0, fillLen)
+                    if (got > 0) {
+                        bufStart = position
+                        bufLen = got
+                        directReads++
+                        val n = minOf(length, got)
+                        System.arraycopy(readBuf, 0, buffer, offset, n)
+                        return n
+                    }
+                } else {
+                    val n = direct(currentPath, position, buffer, offset, length)
+                    if (n > 0) { directReads++; return n }
+                }
             } catch (e: IOException) {
                 // The temp file was moved/removed (download completed, storage optimised): retry once with
                 // a fresh handle next time, use the Telegram API now.
@@ -85,7 +118,13 @@ internal class LocalPartReader(
         runCatching { raf?.close() }
         raf = null
         path = null
+        bufStart = -1L
+        bufLen = 0
     }
 
     fun close() = closeFile()
+
+    private companion object {
+        const val READ_AHEAD_BYTES = 64 * 1024
+    }
 }

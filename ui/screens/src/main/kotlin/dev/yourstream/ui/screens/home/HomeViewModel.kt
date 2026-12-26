@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -73,6 +74,7 @@ class HomeViewModel @Inject constructor(
     private val homeCatalogs: HomeCatalogs,
     private val heroSource: dev.yourstream.ui.screens.HeroSlides = dev.yourstream.ui.screens.HeroSlides { kotlinx.coroutines.flow.flowOf(emptyList()) },
     private val refreshSources: dev.yourstream.ui.screens.HomeSourcesRefresher = dev.yourstream.ui.screens.HomeSourcesRefresher {},
+    private val warmup: dev.yourstream.playback.media3.MediaWarmup = dev.yourstream.playback.media3.MediaWarmup.NoOp,
 ) : ViewModel() {
     private val retry = MutableStateFlow(0)
 
@@ -85,6 +87,7 @@ class HomeViewModel @Inject constructor(
 
     private val continueWatching: Flow<UiState<List<Tile>>> = retry.flatMapLatest {
         watch.continueWatching(20)
+            .onEach { list -> list.firstOrNull()?.let { warmup.warm(it.target, it.lastMediaId) } }
             .map { list -> list.map { Presentation.tile(it, artwork.poster(it.target.itemId)) }.toUiState(EmptyKind.NOTHING_IN_PROGRESS) }
             .onStart { emit(UiState.Loading) }
             .catch { emit(UiState.Error(it.toUiError())) }

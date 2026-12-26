@@ -68,6 +68,12 @@ object AppIcons {
     val Dock: ImageVector by lazy {
         icon("Dock", "M6,15h12c1.66,0 3,1.34 3,3s-1.34,3 -3,3H6c-1.66,0 -3,-1.34 -3,-3s1.34,-3 3,-3zM7,17v2h2v-2H7zM11,17v2h2v-2h-2zM15,17v2h2v-2h-2zM5,3h14v10H5z")
     }
+    val Chapters: ImageVector by lazy {
+        icon("Chapters", "M4,6h12v2H4V6zm0,5h12v2H4v-2zm0,5h8v2H4v-2zm13,-9v10l4,-5 -4,-5z")
+    }
+    val OpenExternal: ImageVector by lazy {
+        icon("OpenExternal", "M19,19H5V5h7V3H5c-1.11,0 -2,0.9 -2,2v14c0,1.1 0.89,2 2,2h14c1.1,0 2,-0.9 2,-2v-7h-2v7zM14,3v2h3.59l-9.83,9.83 1.41,1.41L19,6.41V10h2V3h-7z")
+    }
 
     private fun icon(name: String, path: String): ImageVector =
         ImageVector.Builder(name = name, defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)

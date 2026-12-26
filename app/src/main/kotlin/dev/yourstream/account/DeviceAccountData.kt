@@ -52,6 +52,9 @@ class DeviceAccountData @Inject constructor(
     private val artworkLookup: dagger.Lazy<ArtworkLookup>,
     private val searchMemory: dagger.Lazy<SearchMemory>,
     private val homeSources: dagger.Lazy<HomeSources>,
+    private val localStreamServer: dagger.Lazy<dev.yourstream.playback.media3.LocalStreamHttpServer>,
+    private val hotSliceCache: dagger.Lazy<dev.yourstream.playback.stream.HotSliceCache>,
+    private val streamWarmup: dagger.Lazy<dev.yourstream.playback.media3.StreamWarmup>,
     private val logger: Logger,
 ) : AccountDataStore {
     private val prefs = context.getSharedPreferences("account_session", Context.MODE_PRIVATE)
@@ -66,6 +69,9 @@ class DeviceAccountData @Inject constructor(
         // Stop indexing and metadata sync first, so nothing writes the old account's rows back.
         step("indexing work") { WorkManager.getInstance(context).cancelAllWorkByTag(IndexScheduler.TAG) }
         step("metadata sync work") { WorkManager.getInstance(context).cancelUniqueWork("metadata-sync") }
+        step("stream warm-up") { streamWarmup.get().cancel() }
+        step("local stream proxy") { localStreamServer.get().stop() }
+        step("hot slice cache") { hotSliceCache.get().clearAll() }
         step("database") { AccountData.wipe(database.get().db) }
         step("search index") {
             searchEngine.get().clear()

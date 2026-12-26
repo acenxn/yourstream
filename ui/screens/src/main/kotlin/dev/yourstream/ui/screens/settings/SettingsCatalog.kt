@@ -197,6 +197,10 @@ internal val SETTINGS: List<SettingEntry> = buildList {
         SettingToggle(stringResource(R.string.settings_background), stringResource(R.string.settings_background_detail), AppIcons.Volume,
             prefs.backgroundPlayback, "pref-background") { change(prefs.copy(backgroundPlayback = it)) }
     })
+    add(entry("match-frame-rate", pl, R.string.settings_group_player, R.string.settings_match_frame_rate, "refresh rate frame rate fps judder 24p seamless display") {
+        SettingToggle(stringResource(R.string.settings_match_frame_rate), stringResource(R.string.settings_match_frame_rate_detail), AppIcons.Tv,
+            prefs.matchFrameRate, "pref-match-frame-rate") { change(prefs.copy(matchFrameRate = it)) }
+    })
     add(entry("seek", pl, R.string.settings_group_controls, R.string.settings_seek, "skip forward back double tap") {
         SettingRow(stringResource(R.string.settings_seek), stringResource(R.string.settings_seconds, prefs.seekSeconds), AppIcons.FastForward, tag = "pref-seek") { open(SettingsDialog.SEEK) }
     })
@@ -223,6 +227,16 @@ internal val SETTINGS: List<SettingEntry> = buildList {
     add(entry("ffmpeg", pl, R.string.settings_group_decoders, R.string.settings_app_decoders, "ffmpeg sound audio dts ac3 eac3 truehd no sound decoder") {
         SettingToggle(stringResource(R.string.settings_app_decoders), stringResource(R.string.settings_app_decoders_detail), AppIcons.Volume, prefs.appAudioDecodersFirst, "pref-ffmpeg") {
             change(prefs.copy(appAudioDecodersFirst = it))
+        }
+    })
+    add(entry("dv-fallback", pl, R.string.settings_group_decoders, R.string.settings_dv_fallback, "dolby vision dv purple green hevc fallback decoder hdr") {
+        SettingToggle(stringResource(R.string.settings_dv_fallback), stringResource(R.string.settings_dv_fallback_detail), AppIcons.Movie, prefs.dolbyVisionFallback, "pref-dv-fallback") {
+            change(prefs.copy(dolbyVisionFallback = it))
+        }
+    })
+    add(entry("hdr10-plus", pl, R.string.settings_group_decoders, R.string.settings_hdr10_plus, "hdr10+ hdr10 plus sei metadata strip crash flicker decoder") {
+        SettingToggle(stringResource(R.string.settings_hdr10_plus), stringResource(R.string.settings_hdr10_plus_detail), AppIcons.Brightness, prefs.maskHdr10Plus, "pref-hdr10-plus") {
+            change(prefs.copy(maskHdr10Plus = it))
         }
     })
     add(entry("data-saver", pl, R.string.settings_group_streaming, R.string.settings_data_saver, "data saver mobile data low data usage smaller version storage") {

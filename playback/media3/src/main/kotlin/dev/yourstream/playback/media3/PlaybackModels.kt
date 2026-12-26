@@ -34,6 +34,12 @@ data class PlaybackState(
     val speed: Float = 1f,
     /** What is being decoded, for the player's quality info. Null until the stream's format is known. */
     val format: StreamFormat? = null,
+    /** Audio loudness boost percentage (0..100). */
+    val audioBoostPercent: Int = 0,
+    /** Parsed container chapters (MKV/MP4), populated asynchronously after READY. */
+    val chapters: List<dev.yourstream.playback.stream.Chapter> = emptyList(),
+    /** Detected skippable recap, intro, or credits segments derived from [chapters]. */
+    val skipSegments: List<dev.yourstream.playback.stream.SkipSegment> = emptyList(),
 )
 
 /** Formats of the selected video and audio tracks, as Media3 reports them. */

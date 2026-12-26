@@ -48,13 +48,33 @@ data class PlayableMedia(
     /** The file being read right now: for a split file, the piece the player is in. */
     val activeFileId: Int get() = if (isSplit) SplitReads.current(fileId) else fileId
 
-    private fun telegramUri(): android.net.Uri =
-        if (isSplit) TelegramMediaUri.split(parts.map { it.fileId to it.sizeBytes }, durationMs).toUri()
-        else TelegramMediaUri(fileId, StreamHints(sizeBytes.takeIf { it > 0 }, durationMs)).toUri()
+    /** Best container MIME type hint from Telegram metadata or file extension (avoids generic probing). */
+    fun inferredMimeType(): String? {
+        val declared = mimeType?.trim()?.lowercase(java.util.Locale.ROOT)
+            ?.takeIf { it.isNotEmpty() && it != "application/octet-stream" }
+        if (declared != null) return declared
+        return when (fileName.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)) {
+            "mkv" -> "video/x-matroska"
+            "webm" -> "video/webm"
+            "mp4", "m4v" -> "video/mp4"
+            "mov" -> "video/quicktime"
+            "ts", "m2ts", "mts" -> "video/mp2t"
+            "avi" -> "video/x-msvideo"
+            "flv" -> "video/x-flv"
+            else -> null
+        }
+    }
+
+    private fun telegramUri(): android.net.Uri {
+        val mime = inferredMimeType()
+        return if (isSplit) TelegramMediaUri.split(parts.map { it.fileId to it.sizeBytes }, durationMs, mime).toUri()
+        else TelegramMediaUri(fileId, StreamHints(sizeBytes.takeIf { it > 0 }, durationMs), mimeType = mime).toUri()
+    }
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun mediaItem(): MediaItem = MediaItem.Builder()
         .setUri(localUri?.let(android.net.Uri::parse) ?: telegramUri())
+        .apply { inferredMimeType()?.let(::setMimeType) }
         .setMediaId(mediaId?.let { "media:$it" } ?: "tg:$remoteUniqueId")
         .setCustomCacheKey(when {
             localUri != null -> "local:$remoteUniqueId"

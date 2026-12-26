@@ -62,6 +62,7 @@ class TelegramPlaybackControllerFactory @Inject constructor(
     private val tracks: TrackSupport,
     /** Saving progress and releasing files outlive the player screen; failures are logged here, not fatal. */
     @PlaybackScope private val background: kotlinx.coroutines.CoroutineScope,
+    private val warmup: StreamWarmup,
 ) {
     fun create(config: PlaybackConfig = PlaybackConfig()) = TelegramPlaybackController(
         context = context,
@@ -77,6 +78,7 @@ class TelegramPlaybackControllerFactory @Inject constructor(
         },
         trackSupport = tracks,
         backgroundScope = background,
+        warmup = warmup,
     )
 }
 
@@ -86,10 +88,14 @@ abstract class PlaybackModule {
 
     @Binds abstract fun resolver(impl: LibraryMediaSourceResolver): MediaSourceResolver
     @Binds abstract fun localFileCheck(impl: AndroidLocalFileCheck): LocalFileCheck
+    @Binds abstract fun mediaWarmup(impl: StreamWarmup): MediaWarmup
 
     @Binds abstract fun trackPreferences(impl: RoomTrackPreferenceStore): dev.yourstream.playback.tracks.TrackPreferenceStore
 
     companion object {
+        @Provides @Singleton
+        fun hotSliceCache() = dev.yourstream.playback.stream.HotSliceCache()
+
         @Provides @Singleton
         fun streamCache(files: TelegramFileRepository, downloads: dagger.Lazy<VideoDownloads>) =
             StreamCache(files, keep = { downloads.get().isKept(it.remoteUniqueId) })
@@ -113,8 +119,15 @@ abstract class PlaybackModule {
             )
 
         @Provides @Singleton
-        fun streamer(governor: DownloadGovernor, cache: StreamCache, logger: Logger, monitor: DefaultNetworkMonitor, @PlaybackScope scope: CoroutineScope): TelegramFileStreamer =
-            TelegramFileStreamer(repo = governor, scope = scope, config = StreamingConfig(), logger = logger, cache = cache)
+        fun streamer(
+            governor: DownloadGovernor,
+            cache: StreamCache,
+            hotCache: dev.yourstream.playback.stream.HotSliceCache,
+            logger: Logger,
+            monitor: DefaultNetworkMonitor,
+            @PlaybackScope scope: CoroutineScope,
+        ): TelegramFileStreamer =
+            TelegramFileStreamer(repo = governor, scope = scope, config = StreamingConfig(), logger = logger, cache = cache, hotCache = hotCache)
                 .also { AdaptiveStreaming.connect(it, monitor) }
 
         /** Track intelligence, plus feeding what was detected back to the library (probed audio, embedded subtitles). */

@@ -29,35 +29,69 @@ import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** How players choose decoders (Settings → Playback). Read when a player is created. */
+/** How players choose decoders and display options (Settings → Playback). */
 object PlayerDecoders {
     /**
      * Audio: the app's FFmpeg decoders before the device's own. For devices that claim a format
      * (E-AC-3, DTS) but play it silent. Video always uses the device's hardware decoders.
      */
     @Volatile var appAudioFirst: Boolean = false
+    /** Route Dolby Vision video to HEVC/AVC base-layer decoders for compatibility. */
+    @Volatile var dolbyVisionFallback: Boolean = false
+    /** Strip HEVC HDR10+ dynamic SEI metadata before handing buffers to the decoder. */
+    @Volatile var maskHdr10Plus: Boolean = false
+    /** Match display refresh rate seamlessly when supported by the device. */
+    @Volatile var matchFrameRate: Boolean = true
 }
+
+internal fun frameRateStrategy(): Int =
+    if (PlayerDecoders.matchFrameRate) C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
+    else C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
 
 /**
  * Decoders for every player: the device's own first, then FFmpeg's audio decoders (AC-3,
  * E-AC-3, DTS, TrueHD, …) for tracks the device cannot decode, so films with those soundtracks
  * play with sound everywhere ([PlayerDecoders.appAudioFirst] swaps the order for audio). A
- * decoder that fails to start falls back to the next one.
+ * decoder that fails to start falls back to the next one, and [codecState] allows runtime
+ * recovery (Dolby Vision fallback, HDR10+ stripping, PCM audio, codec exclusion, software video).
  */
 @OptIn(UnstableApi::class)
-fun playerRenderers(context: Context): RenderersFactory = AppRenderers(context, PlayerDecoders.appAudioFirst)
-    .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
-    .setEnableDecoderFallback(true)
+fun playerRenderers(context: Context, codecState: CodecSessionState = CodecSessionState()): RenderersFactory =
+    AppRenderers(context, PlayerDecoders.appAudioFirst, codecState)
+        .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+        .setEnableDecoderFallback(true)
+        .setMediaCodecSelector(AppMediaCodecSelector(codecState))
 
 @OptIn(UnstableApi::class)
-private class AppRenderers(context: Context, private val audioFirst: Boolean) : DefaultRenderersFactory(context) {
+private class AppRenderers(
+    context: Context,
+    private val audioFirst: Boolean,
+    private val codecState: CodecSessionState,
+) : DefaultRenderersFactory(context) {
     override fun buildAudioRenderers(
         context: Context, extensionRendererMode: Int, mediaCodecSelector: MediaCodecSelector, enableDecoderFallback: Boolean,
         audioSink: AudioSink, eventHandler: Handler, eventListener: AudioRendererEventListener, out: ArrayList<Renderer>,
     ) {
-        val mode = if (audioFirst && extensionRendererMode != EXTENSION_RENDERER_MODE_OFF) EXTENSION_RENDERER_MODE_PREFER else extensionRendererMode
+        val mode = if ((audioFirst || codecState.forceFfmpegAudio) && extensionRendererMode != EXTENSION_RENDERER_MODE_OFF) {
+            EXTENSION_RENDERER_MODE_PREFER
+        } else {
+            extensionRendererMode
+        }
         super.buildAudioRenderers(context, mode, mediaCodecSelector, enableDecoderFallback, audioSink, eventHandler, eventListener, out)
     }
+
+    override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink {
+        val sink = androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+            .setEnableFloatOutput(enableFloatOutput)
+            .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+            .build()
+        return ControllableAudioSink(sink) { codecState.forcePcmAudio }
+    }
+
+    override fun getCodecAdapterFactory(): androidx.media3.exoplayer.mediacodec.MediaCodecAdapter.Factory =
+        Hdr10PlusMaskingCodecAdapterFactory(super.getCodecAdapterFactory()) {
+            PlayerDecoders.maskHdr10Plus || codecState.maskHdr10Plus
+        }
 }
 
 /**
@@ -128,6 +162,7 @@ class WebStreams @Inject constructor(@ApplicationContext private val context: Co
         ExoPlayer.Builder(context, playerRenderers(context))
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
+            .setVideoChangeFrameRateStrategy(frameRateStrategy())
             .setHandleAudioBecomingNoisy(true)
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
             .build()

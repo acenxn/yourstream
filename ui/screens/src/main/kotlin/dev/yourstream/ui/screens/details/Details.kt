@@ -89,6 +89,7 @@ class DetailsViewModel @Inject constructor(
     private val media: MediaRepository,
     private val watch: WatchIntelligence,
     private val downloads: dev.yourstream.playback.media3.VideoDownloads,
+    private val warmup: dev.yourstream.playback.media3.MediaWarmup = dev.yourstream.playback.media3.MediaWarmup.NoOp,
 ) : ViewModel() {
     private val itemId = saved.toRoute<DetailsRoute>().itemId
     private val _state = MutableStateFlow(DetailsUiState())
@@ -141,6 +142,11 @@ class DetailsViewModel @Inject constructor(
             UiState.Error(t.toUiError())
         }
         _state.update { it.copy(content = loaded) }
+        if (loaded is UiState.Content) {
+            loaded.value.primary?.let { primary ->
+                warmup.warm(primary.target.target, primary.target.mediaId)
+            }
+        }
     }
 
     companion object {

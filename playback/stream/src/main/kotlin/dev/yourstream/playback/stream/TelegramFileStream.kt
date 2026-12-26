@@ -42,13 +42,29 @@ class TelegramFileStream internal constructor(
         if (length == 0) return 0
         val size = size
         if (size >= 0 && position >= size) return -1
+        val cached = session.hotSliceCache?.read(session.fileId, position, buffer, offset, length) ?: 0
+        if (cached > 0) {
+            if (timeToFirstByteNanos == null) timeToFirstByteNanos = session.clock.nanos() - openedAt
+            position += cached
+            session.bytesServed.addAndGet(cached.toLong())
+            session.served.add(position - cached, cached.toLong())
+            try {
+                session.maintainWindow(position, maxOf(availableEnd, position))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Best-effort window maintenance.
+            }
+            return cached
+        }
         if (position >= availableEnd) {
             val available = session.awaitData(position)
             if (available <= 0) return -1
             availableEnd = position + available
         }
-        val n = minOf(length.toLong(), availableEnd - position).toInt()
-        val read = reader.read(session.file.localPath, position, buffer, offset, n)
+        val availableBytes = minOf(Int.MAX_VALUE.toLong(), availableEnd - position).toInt()
+        val n = minOf(length, availableBytes)
+        val read = reader.read(session.file.localPath, position, buffer, offset, n, availableBytes)
         if (timeToFirstByteNanos == null) timeToFirstByteNanos = session.clock.nanos() - openedAt
         position += read
         session.bytesServed.addAndGet(read.toLong())

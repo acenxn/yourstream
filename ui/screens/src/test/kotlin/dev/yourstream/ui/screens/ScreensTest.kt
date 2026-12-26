@@ -346,6 +346,15 @@ class ScreensTest {
         compose.onNodeWithTag("pref-buffer").performClick()
         compose.onNodeWithTag("choice:5 minutes").performClick()
         assertEquals(300, prefs.streamBufferSeconds)
+        compose.onNodeWithTag("settings").performScrollToNode(hasTestTag("pref-match-frame-rate"))
+        compose.onNodeWithTag("pref-match-frame-rate").performClick()
+        assertEquals(false, prefs.matchFrameRate)
+        compose.onNodeWithTag("settings").performScrollToNode(hasTestTag("pref-dv-fallback"))
+        compose.onNodeWithTag("pref-dv-fallback").performClick()
+        assertEquals(true, prefs.dolbyVisionFallback)
+        compose.onNodeWithTag("settings").performScrollToNode(hasTestTag("pref-hdr10-plus"))
+        compose.onNodeWithTag("pref-hdr10-plus").performClick()
+        assertEquals(true, prefs.maskHdr10Plus)
     }
 
     @Test

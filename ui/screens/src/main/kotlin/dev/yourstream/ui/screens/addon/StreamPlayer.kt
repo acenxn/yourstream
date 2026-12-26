@@ -152,6 +152,8 @@ data class StreamPlayerState(
     val torrent: TorrentStats? = null,
     /** Started at the remembered position (ms); null when it started from the beginning. */
     val resumedFromMs: Long? = null,
+    /** Optional loudness boost percentage (0..100). */
+    val boostPercent: Int = 0,
 )
 
 /**
@@ -177,6 +179,7 @@ class StreamPlayerViewModel @Inject constructor(
         web.loadControl(prefs.settings.value.streamBufferSeconds * 1000),
     )
 
+    private val audioBooster = dev.yourstream.playback.media3.AudioBooster()
     private val _state = MutableStateFlow(StreamPlayerState(torrent = if (isTorrent) TorrentStats() else null))
     val state: StateFlow<StreamPlayerState> = _state.asStateFlow()
     private var torrent: TorrentStream? = null
@@ -200,6 +203,10 @@ class StreamPlayerViewModel @Inject constructor(
         }
         player.addListener(object : Player.Listener {
             override fun onEvents(p: Player, events: Player.Events) = publish()
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) audioBooster.attach(player.audioSessionId)
+            }
+            override fun onAudioSessionIdChanged(audioSessionId: Int) = audioBooster.attach(audioSessionId)
             override fun onPlayerError(error: PlaybackException) { _state.update { it.copy(error = describe(error)) } }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) played = true else saveProgress()
@@ -324,6 +331,22 @@ class StreamPlayerViewModel @Inject constructor(
     fun seekBy(ms: Long) = player.seekTo((player.currentPosition + ms).coerceIn(0, player.duration.takeIf { it > 0 } ?: Long.MAX_VALUE))
     fun seekTo(ms: Long) = player.seekTo(ms)
     fun setSpeed(speed: Float) = player.setPlaybackSpeed(speed)
+    fun setBoost(percent: Int) {
+        audioBooster.setBoost(percent)
+        _state.update { it.copy(boostPercent = audioBooster.boostPercent) }
+    }
+    fun openInExternalPlayer(context: android.content.Context): Boolean {
+        if (isTorrent || route.url.isBlank()) return false
+        player.pause()
+        return dev.yourstream.ui.screens.player.launchExternalPlayer(
+            context = context,
+            uri = android.net.Uri.parse(route.url),
+            mimeType = "video/*",
+            title = route.title,
+            positionMs = player.currentPosition,
+            headers = headers,
+        )
+    }
     fun retry() {
         if (isTorrent && torrent == null) { startTorrent(); return }
         _state.update { it.copy(error = null) }
@@ -349,6 +372,7 @@ class StreamPlayerViewModel @Inject constructor(
         saveProgress()
         progressOps.close()
         torrentJob?.cancel()
+        audioBooster.release()
         active.detach(player) // before release: the media session lets go of it first
         player.release()
         torrent?.let { torrents.close(it); torrent = null }
@@ -564,31 +588,57 @@ fun StreamPlayerDestination(onBack: () -> Unit, vm: StreamPlayerViewModel = hilt
                         Spacer(Modifier.weight(1f))
                         dev.yourstream.ui.screens.player.TimePill(timeLabel(state.durationMs), "stream-duration")
                     }
-                    // Labelled actions: resize, speed, subtitles & audio.
+                    // Labelled actions: resize, speed, boost, subtitles & audio, external.
+                    val noExternalLabel = stringResource(R.string.player_no_external_app)
                     Row(Modifier.fillMaxWidth().padding(top = 4.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         dev.yourstream.ui.screens.player.ActionPill(fit.label(), "stream-fit", AppIcons.AspectRatio) { fit = fit.next(); show() }
                         dev.yourstream.ui.screens.player.ActionPill("${state.speed}×".replace(".0×", "×"), "stream-speed", AppIcons.Speed, active = state.speed != 1f) {
                             val next = SPEEDS[(SPEEDS.indexOf(state.speed).takeIf { it >= 0 } ?: 0).plus(1) % SPEEDS.size]
                             vm.setSpeed(next); show()
                         }
+                        dev.yourstream.ui.screens.player.ActionPill(
+                            if (state.boostPercent > 0) stringResource(R.string.player_boost_value, state.boostPercent) else stringResource(R.string.player_pill_boost),
+                            "stream-boost",
+                            AppIcons.Volume,
+                            active = state.boostPercent > 0,
+                        ) { tracks = true }
                         if (state.subtitles.isNotEmpty()) dev.yourstream.ui.screens.player.ActionPill(stringResource(R.string.player_pill_subs), "stream-subs", AppIcons.Subtitles,
                             active = state.subtitles.any { it.selected }) { tracks = true }
                         if (state.audio.size > 1) dev.yourstream.ui.screens.player.ActionPill(stringResource(R.string.player_pill_audio), "stream-audio", AppIcons.Audio) { tracks = true }
+                        if (!vm.isTorrent && vm.route.url.isNotBlank()) {
+                            dev.yourstream.ui.screens.player.ActionPill(stringResource(R.string.player_pill_external), "stream-external", AppIcons.OpenExternal) {
+                                if (!vm.openInExternalPlayer(context)) hint = PlayerHint(AppIcons.OpenExternal, noExternalLabel)
+                            }
+                        }
                     }
                 }
             }
         }
         PlayerHintBubble(hint, onDone = { if (speedBeforeHold == null) hint = null }, Modifier.align(Alignment.Center))
 
-        if (tracks) TracksPanel(state, onAudio = { vm.select(it, C.TRACK_TYPE_AUDIO) }, onSubtitle = { vm.select(it, C.TRACK_TYPE_TEXT) }, onClose = { tracks = false },
-            settings = settings, onSettings = { new -> prefs.update { new } })
+        if (tracks) TracksPanel(
+            state,
+            onAudio = { vm.select(it, C.TRACK_TYPE_AUDIO) },
+            onSubtitle = { vm.select(it, C.TRACK_TYPE_TEXT) },
+            onBoost = vm::setBoost,
+            onClose = { tracks = false },
+            settings = settings,
+            onSettings = { new -> prefs.update { new } },
+        )
 
         state.error?.let { e ->
+            val noExternalLabel = stringResource(R.string.player_no_external_app)
             Surface(color = Color.Black.copy(alpha = 0.85f), contentColor = Color.White, modifier = Modifier.fillMaxSize()) {
                 Column(Modifier.padding(32.dp), verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(stringResource(R.string.stream_error, e), style = MaterialTheme.typography.titleMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         androidx.compose.material3.Button(onClick = vm::retry, modifier = Modifier.focusHighlight()) { Text(stringResource(dev.yourstream.ui.core.R.string.ui_retry)) }
+                        if (!vm.isTorrent && vm.route.url.isNotBlank()) {
+                            androidx.compose.material3.OutlinedButton(
+                                onClick = { if (!vm.openInExternalPlayer(context)) hint = PlayerHint(AppIcons.OpenExternal, noExternalLabel) },
+                                modifier = Modifier.focusHighlight().testTag("stream-error-external"),
+                            ) { Text(stringResource(R.string.player_open_external)) }
+                        }
                         androidx.compose.material3.TextButton(onClick = onBack, modifier = Modifier.focusHighlight()) { Text(stringResource(R.string.player_back), color = Color.White) }
                     }
                 }
@@ -611,7 +661,8 @@ private fun RoundIcon(icon: ImageVector, label: String, size: androidx.compose.u
 
 @Composable
 private fun TracksPanel(
-    state: StreamPlayerState, onAudio: (StreamTrack) -> Unit, onSubtitle: (StreamTrack?) -> Unit, onClose: () -> Unit,
+    state: StreamPlayerState, onAudio: (StreamTrack) -> Unit, onSubtitle: (StreamTrack?) -> Unit,
+    onBoost: (Int) -> Unit, onClose: () -> Unit,
     settings: dev.yourstream.ui.screens.settings.AppSettings, onSettings: (dev.yourstream.ui.screens.settings.AppSettings) -> Unit,
 ) {
     var style by remember { mutableStateOf(false) }
@@ -653,6 +704,11 @@ private fun TracksPanel(
                     IconButton(onClick = onClose, modifier = Modifier.focusHighlight().testTag("tracks-close")) {
                         Icon(Icons.Filled.Close, stringResource(R.string.action_close))
                     }
+                }
+                PanelTitle(stringResource(R.string.player_boost))
+                dev.yourstream.playback.media3.AudioBooster.PRESETS.forEach { pct ->
+                    val label = if (pct == 0) stringResource(R.string.player_boost_off) else stringResource(R.string.player_boost_value, pct)
+                    Choice(label, state.boostPercent == pct) { onBoost(pct) }
                 }
                 if (state.audio.isNotEmpty()) {
                     PanelTitle(stringResource(R.string.stream_audio))

@@ -108,6 +108,14 @@ data class PlayerUiState(
     val episodes: EpisodesPanel? = null,
     /** Other files of this title or episode (versions), for the Sources panel; empty with one file. */
     val sources: List<SourceOption> = emptyList(),
+    /** Optional loudness boost percentage (0..100). */
+    val audioBoostPercent: Int = 0,
+    /** Container chapters (MKV/MP4), if present. */
+    val chapters: List<dev.yourstream.playback.stream.Chapter> = emptyList(),
+    /** Detected skippable intro, recap, or credits segments. */
+    val skipSegments: List<dev.yourstream.playback.stream.SkipSegment> = emptyList(),
+    /** True when the active media can be handed off to an external player. */
+    val canOpenExternal: Boolean = false,
 ) {
     val loading: Boolean get() = status == PlaybackStatus.PREPARING || status == PlaybackStatus.BUFFERING
     val ended: Boolean get() = status == PlaybackStatus.ENDED
@@ -125,6 +133,7 @@ sealed interface PlayerAction {
     data object ScrubStart : PlayerAction
     data class ScrubEnd(val positionMs: Long) : PlayerAction
     data class SetSpeed(val speed: Float) : PlayerAction
+    data class SetAudioBoost(val percent: Int) : PlayerAction
     data class SelectAudio(val id: String) : PlayerAction
     data class SelectSubtitle(val id: String?) : PlayerAction
     data class SelectSeason(val seasonId: Long) : PlayerAction
@@ -162,6 +171,7 @@ class PlayerViewModel @Inject constructor(
     series: SeriesRepository,
     private val active: dev.yourstream.playback.media3.ActivePlayback,
     private val media: dev.yourstream.library.api.MediaRepository,
+    private val httpServer: dev.yourstream.playback.media3.LocalStreamHttpServer,
 ) : ViewModel() {
     private val route = saved.toRoute<PlayerRoute>()
     private val target: PlaybackTarget = route.target
@@ -243,6 +253,7 @@ class PlayerViewModel @Inject constructor(
             PlayerAction.ScrubStart -> controller.beginScrub()
             is PlayerAction.ScrubEnd -> controller.endScrub(action.positionMs)
             is PlayerAction.SetSpeed -> controller.setSpeed(action.speed)
+            is PlayerAction.SetAudioBoost -> controller.setAudioBoost(action.percent)
             is PlayerAction.SelectAudio -> controller.selectAudio(action.id)
             is PlayerAction.SelectSubtitle -> controller.selectSubtitle(action.id)
             is PlayerAction.SelectSeason -> selectedSeason.value = action.seasonId
@@ -265,6 +276,19 @@ class PlayerViewModel @Inject constructor(
                 openTarget(action.mediaId, at, offerResume = false)
             }
         }
+    }
+
+    fun openInExternalPlayer(context: android.content.Context): Boolean {
+        val m = controller.state.value.media ?: return false
+        controller.pause()
+        val uri = m.localUri?.let(android.net.Uri::parse) ?: android.net.Uri.parse(httpServer.register(m))
+        return launchExternalPlayer(
+            context = context,
+            uri = uri,
+            mimeType = m.inferredMimeType() ?: "video/*",
+            title = m.title,
+            positionMs = controller.state.value.positionMs,
+        )
     }
 
     private suspend fun loadNeighbours(episodeId: Long) {
@@ -332,6 +356,10 @@ class PlayerViewModel @Inject constructor(
                     playing = v.mediaId == s.media?.mediaId,
                 )
             },
+            audioBoostPercent = s.audioBoostPercent,
+            chapters = s.chapters,
+            skipSegments = s.skipSegments,
+            canOpenExternal = s.media != null,
         )
 
         fun link(e: Episode) = EpisodeLink(e.label, e.title, OpenTarget.Play(e.target))

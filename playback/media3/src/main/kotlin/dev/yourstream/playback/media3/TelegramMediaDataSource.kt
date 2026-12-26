@@ -40,6 +40,7 @@ import java.io.InterruptedIOException
 class TelegramMediaDataSource(private val streamer: TelegramFileStreamer) : BaseDataSource(/* isNetwork = */ true) {
 
     private var uri: Uri? = null
+    private var responseMimeType: String? = null
     private var stream: TelegramFileStream? = null
     private var bytesRemaining = 0L
     private var opened = false
@@ -55,6 +56,7 @@ class TelegramMediaDataSource(private val streamer: TelegramFileStreamer) : Base
         uri = dataSpec.uri
         val ref = TelegramMediaUri.parse(dataSpec.uri)
             ?: throw DataSourceException(IOException("not a Telegram URI: ${dataSpec.uri}"), PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
+        responseMimeType = ref.mimeType
         transferInitializing(dataSpec)
         if (ref.isSplit) return openSplit(dataSpec, ref)
         val s = blocking { streamer.open(ref.fileId, dataSpec.position, ref.hints) }
@@ -154,8 +156,12 @@ class TelegramMediaDataSource(private val streamer: TelegramFileStreamer) : Base
 
     override fun getUri(): Uri? = uri
 
+    override fun getResponseHeaders(): Map<String, List<String>> =
+        responseMimeType?.let { mapOf("Content-Type" to listOf(it)) } ?: emptyMap()
+
     override fun close() {
         uri = null
+        responseMimeType = null
         stream?.close()
         stream = null
         next?.close()

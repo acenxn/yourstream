@@ -348,4 +348,55 @@ class PlayerScreenTest {
         dev.yourstream.ui.screens.player.PictureInPicture.clearEligible(ownerB)
         assertTrue(!dev.yourstream.ui.screens.player.PictureInPicture.eligible.value)
     }
+
+    @Test
+    fun boostChaptersSkipAndExternalPlayerActions() {
+        var externalCalls = 0
+        val chapters = listOf(
+            dev.yourstream.playback.stream.Chapter("Intro", 0L, 90_000L),
+            dev.yourstream.playback.stream.Chapter("Act I", 90_000L, 600_000L),
+        )
+        val skips = listOf(
+            dev.yourstream.playback.stream.SkipSegment(dev.yourstream.playback.stream.SkipKind.INTRO, 0L, 90_000L, "Intro"),
+        )
+        state = base.copy(positionMs = 20_000L, chapters = chapters, skipSegments = skips, canOpenExternal = true)
+        compose.setContent {
+            YourStreamTheme(WindowLayout.COMPACT) {
+                val items = flowOf(PagingData.from(episodes, done)).collectAsLazyPagingItems()
+                PlayerScreen(
+                    state, { actions += it }, { backs++ }, { played += it }, items,
+                    onExternalPlayer = { externalCalls++; true },
+                ) { Box(Modifier.fillMaxSize().testTag("surface")) }
+            }
+        }
+
+        // Skip Intro floating pill jumps to segment end.
+        compose.onNodeWithTag("skip-segment").assertTextContains("Skip intro").performClick()
+        assertEquals(PlayerAction.SeekTo(90_000L), actions.last())
+
+        // Dismiss hides the skip pill for the segment.
+        compose.onNodeWithTag("skip-dismiss").performClick()
+        compose.onNodeWithTag("skip-segment").assertDoesNotExist()
+
+        // Boost panel selects +50%.
+        compose.onNodeWithTag("boost").performClick()
+        compose.onNodeWithTag("panel:boost").assertExists()
+        compose.onNodeWithTag("option:+50%").performClick()
+        assertEquals(PlayerAction.SetAudioBoost(50), actions.last())
+
+        // Chapters panel jumps to Act I.
+        compose.onNodeWithTag("chapters").performClick()
+        compose.onNodeWithTag("panel:chapters").assertExists()
+        compose.onNodeWithTag("chapter:1").performClick()
+        assertEquals(PlayerAction.SeekTo(90_000L), actions.last())
+
+        // External player pill invokes callback.
+        compose.onNodeWithTag("external-player").performClick()
+        assertEquals(1, externalCalls)
+
+        // Error overlay also offers external player handoff.
+        state = state.copy(status = PlaybackStatus.ERROR, error = UiError(ErrorKind.UNKNOWN, "decoder failed"))
+        compose.onNodeWithTag("error-external").performClick()
+        assertEquals(2, externalCalls)
+    }
 }

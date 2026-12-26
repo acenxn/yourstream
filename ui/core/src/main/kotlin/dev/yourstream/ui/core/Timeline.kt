@@ -66,6 +66,8 @@ fun Timeline(
     keyStepMs: Long = 10_000,
     /** Called whenever the user interacts (keeps the player's controls on screen). */
     onInteraction: () -> Unit = {},
+    /** Chapter start timestamps (ms) rendered as subtle notch ticks along the progress bar. */
+    chapterMarksMs: List<Long> = emptyList(),
 ) {
     val duration = durationMs.coerceAtLeast(1)
     var scrub by remember { mutableStateOf<Long?>(null) }
@@ -144,6 +146,15 @@ fun Timeline(
             bar(1f, Color.White.copy(alpha = 0.25f))
             bar(bufferedMs.toFloat() / duration, Color.White.copy(alpha = 0.45f))
             bar(shown.toFloat() / duration, primary)
+            if (chapterMarksMs.isNotEmpty()) {
+                val tickW = 2.dp.toPx()
+                for (mark in chapterMarksMs) {
+                    if (mark in 1 until duration) {
+                        val x = (size.width * mark / duration - tickW / 2f).coerceIn(0f, (size.width - tickW).coerceAtLeast(0f))
+                        drawRect(Color.Black.copy(alpha = 0.7f), Offset(x, y), Size(tickW, h))
+                    }
+                }
+            }
             val thumb = (if (active) 8.dp else 6.dp).toPx()
             drawCircle(primary, thumb, Offset(size.width * shown / duration, size.height / 2))
             if (focused) drawCircle(Color.White, thumb, Offset(size.width * shown / duration, size.height / 2), style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))

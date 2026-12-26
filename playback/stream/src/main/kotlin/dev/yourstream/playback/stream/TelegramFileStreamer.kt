@@ -36,6 +36,7 @@ class TelegramFileStreamer(
     private val logger: Logger = NoOpLogger,
     private val ticker: Ticker = Ticker.System,
     private val cache: StreamCache? = null,
+    private val hotCache: HotSliceCache? = null,
 ) {
     private val sessions = ConcurrentHashMap<Int, FileSession>()
     private val observers = java.util.concurrent.CopyOnWriteArrayList<StreamObserver>()
@@ -84,6 +85,35 @@ class TelegramFileStreamer(
 
     /** Files with an open session. */
     val activeFileIds: Set<Int> get() = sessions.keys.toSet()
+
+    /**
+     * Reads bytes already present in [hotCache] or confirmed on disk for an active session
+     * without moving the download window or changing playback [StreamStats.bytesServed].
+     * Returns bytes read (> 0), or -1 if not locally available.
+     */
+    fun readIfAvailable(fileId: Int, position: Long, buffer: ByteArray, offset: Int, length: Int): Int {
+        if (length <= 0 || position < 0L) return 0
+        val cached = hotCache?.read(fileId, position, buffer, offset, length) ?: 0
+        if (cached > 0) return cached
+        val session = sessions[fileId] ?: return -1
+        val f = session.file
+        val localPath = f.localPath ?: return -1
+        val avail = when {
+            f.isDownloadingCompleted -> (session.size - position).takeIf { it > 0L } ?: return -1
+            position >= f.downloadOffset && position < f.downloadOffset + f.downloadedPrefixSize ->
+                f.downloadOffset + f.downloadedPrefixSize - position
+            else -> return -1
+        }
+        val toRead = minOf(length.toLong(), avail).toInt()
+        if (toRead <= 0) return -1
+        return runCatching {
+            java.io.RandomAccessFile(java.io.File(localPath), "r").use { raf ->
+                if (position >= raf.length()) return@use -1
+                raf.seek(position)
+                raf.read(buffer, offset, toRead).takeIf { it > 0 } ?: -1
+            }
+        }.getOrDefault(-1)
+    }
 
     /** Changes how far ahead of the reader [fileId] is downloaded (adaptive buffering). */
     fun setReadAhead(fileId: Int, bytes: Long) {
@@ -413,6 +443,7 @@ class TelegramFileStreamer(
         internal val repository get() = repo
         internal val streamingConfig get() = config
         internal val clock get() = ticker
+        internal val hotSliceCache get() = hotCache
     }
 
     private companion object {

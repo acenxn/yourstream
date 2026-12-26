@@ -56,9 +56,13 @@ fun interface PlayerFactory {
 @OptIn(UnstableApi::class)
 object DefaultPlayerFactory : PlayerFactory {
     override fun create(context: Context, mediaSourceFactory: MediaSource.Factory, loadControl: LoadControl): ExoPlayer =
-        ExoPlayer.Builder(context, playerRenderers(context))
+        create(context, mediaSourceFactory, loadControl, CodecSessionState())
+
+    fun create(context: Context, mediaSourceFactory: MediaSource.Factory, loadControl: LoadControl, codecState: CodecSessionState): ExoPlayer =
+        ExoPlayer.Builder(context, playerRenderers(context, codecState))
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
+            .setVideoChangeFrameRateStrategy(frameRateStrategy())
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(30_000)
             .setHandleAudioBecomingNoisy(true)
@@ -95,7 +99,10 @@ class TelegramPlaybackController(
     adaptive: ((CoroutineScope) -> AdaptivePlayback)? = null,
     /** Phase 9: preference-based audio/subtitle selection, remembered choices, external subtitles. */
     private val trackSupport: TrackSupport? = null,
+    /** Optional warm-up coordinator cancelled/handed off when playback begins. */
+    private val warmup: StreamWarmup? = null,
 ) {
+    private val appContext: Context = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     /** The adaptive parts in use, if any (for the test player's diagnostics). */
     val adaptive: AdaptivePlayback? = adaptive?.invoke(scope)
@@ -109,8 +116,22 @@ class TelegramPlaybackController(
         .setPrioritizeTimeOverSizeThresholds(false)
         .build()
 
+    private val codecState = CodecSessionState()
+    private val codecLadder = CodecRecoveryLadder()
+    private val managedRenderers = playerFactory === DefaultPlayerFactory
+    private val audioBooster = AudioBooster()
+
     /** The underlying player, for a PlayerView in the test player. */
-    val player: ExoPlayer = playerFactory.create(context, mediaSourceFactory, loadControl)
+    val player: ExoPlayer = if (managedRenderers) {
+        DefaultPlayerFactory.create(context, mediaSourceFactory, loadControl, codecState)
+    } else {
+        playerFactory.create(context, mediaSourceFactory, loadControl)
+    }
+
+    private var chapterJob: Job? = null
+    private var chaptersLoadedFor: PlayableMedia? = null
+    private var chapters: List<dev.yourstream.playback.stream.Chapter> = emptyList()
+    private var skipSegments: List<dev.yourstream.playback.stream.SkipSegment> = emptyList()
 
     private val _state = MutableStateFlow(PlaybackState())
     val state: StateFlow<PlaybackState> = _state.asStateFlow()
@@ -190,6 +211,11 @@ class TelegramPlaybackController(
                     autoRetries = 0
                     recoveryRetries = 0
                     recovery = null
+                    audioBooster.attach(player.audioSessionId)
+                    val m = media
+                    if (m != null && chapterJob == null && chaptersLoadedFor !== m) {
+                        loadChapters(m)
+                    }
                 }
                 Player.STATE_BUFFERING -> if (everReady && pendingSeekStartNanos == null && rebufferStartNanos == null) {
                     rebufferStartNanos = now
@@ -216,7 +242,7 @@ class TelegramPlaybackController(
             samplerJob?.cancel()
             pendingSeekStartNanos = null
             rebufferStartNanos = null
-            recover(error.toPlaybackError())
+            recover(error, error.toPlaybackError())
             publish()
         }
 
@@ -233,6 +259,7 @@ class TelegramPlaybackController(
 
         override fun onVideoSizeChanged(videoSize: VideoSize) = publish()
         override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) = publish()
+        override fun onAudioSessionIdChanged(audioSessionId: Int) = audioBooster.attach(audioSessionId)
 
         override fun onTracksChanged(tracks: androidx.media3.common.Tracks) = handleTracks(tracks)
     }
@@ -292,6 +319,12 @@ class TelegramPlaybackController(
         if (previous != null && !previous.isLocal && previous.fileIds != media.fileIds) releaseFile(previous)
         this.media = media
         if (media.target != lastTarget?.target) lastTarget = null
+        codecState.reset()
+        codecLadder.reset()
+        chapterJob?.cancel(); chapterJob = null
+        chaptersLoadedFor = null; chapters = emptyList(); skipSegments = emptyList()
+        if (!media.isLocal) warmup?.onPlaybackStarting(media.fileIds.toSet())
+        runCatching { player.setVideoChangeFrameRateStrategy(frameRateStrategy()) }
         tracksJob?.cancel(); tracksJob = null
         trackSession = trackSupport?.let { TrackSession(it.store, trackScopeOf(media), media.trackContext ?: FileContext(fileName = media.fileName)) }
         tracksKey = null; mappedTracks = null; _tracks.value = TrackState()
@@ -428,10 +461,46 @@ class TelegramPlaybackController(
         recoveryRetries = 0; versionSwitches = 0; failedMediaIds.clear(); recovery = null
     }
 
-    /** Applies [PlaybackConfig.recovery] to an error: retry later, wait for the network, or switch to another version. */
-    private fun recover(error: PlaybackError) {
+    /** Applies [CodecRecoveryLadder] (when using default renderers) then [PlaybackConfig.recovery]. */
+    private fun recover(exception: PlaybackException, error: PlaybackError) {
         val policy = config.recovery ?: return
         val m = media ?: return
+        if (managedRenderers) {
+            val failure = extractCodecFailure(
+                exception,
+                player.videoFormat?.sampleMimeType,
+                player.audioFormat?.sampleMimeType,
+                player.isTunnelingEnabled,
+            )
+            val remedy = failure?.let { codecLadder.nextStep(it, codecState) }
+            if (remedy != null) {
+                if (remedy == CodecRemedy.FORCE_PCM_AUDIO) {
+                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                        .setAudioOffloadPreferences(androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.DEFAULT)
+                        .build()
+                }
+                if (remedy == CodecRemedy.DISABLE_TUNNELING) {
+                    (player.trackSelector as? androidx.media3.exoplayer.trackselection.DefaultTrackSelector)?.let { ts ->
+                        ts.parameters = ts.parameters.buildUpon().setTunnelingEnabled(false).build()
+                    }
+                }
+                recovery = remedy.label
+                _recoveryLog.value = (_recoveryLog.value + "${error.kind}: ${error.message.take(120)} → $remedy").takeLast(20)
+                val position = player.currentPosition.coerceAtLeast(0)
+                val playWhenReady = player.playWhenReady
+                recoveryJob?.cancel()
+                recoveryJob = scope.launch(Dispatchers.Main) {
+                    if (released) return@launch
+                    updateMetrics { it.copy(retries = it.retries + 1) }
+                    player.setMediaItem(m.mediaItem(), position)
+                    player.playWhenReady = playWhenReady
+                    player.prepare()
+                    startSampler()
+                    publish()
+                }
+                return
+            }
+        }
         val canSwitch = resolver != null && m.target != null && m.mediaId != null
         val action = policy.decide(error, recoveryRetries, versionSwitches, networkUp, canSwitch)
         _recoveryLog.value = (_recoveryLog.value + "${error.kind}: ${error.message.take(120)} → $action").takeLast(20)
@@ -468,6 +537,12 @@ class TelegramPlaybackController(
             }
             is RecoveryAction.GiveUp -> recovery = null
         }
+    }
+
+    /** Optional dialogue/volume boost (0..+100%, mapped safely to LoudnessEnhancer gain). */
+    fun setAudioBoost(percent: Int) {
+        audioBooster.setBoost(percent)
+        publish()
     }
 
     /** Re-prepares after an error; playback continues from the current position. */
@@ -509,10 +584,70 @@ class TelegramPlaybackController(
         this.adaptive?.prefetch?.cancel(backgroundScope)
         saveProgress(force = true)
         released = true
+        chapterJob?.cancel(); chapterJob = null
+        audioBooster.release()
         player.removeListener(listener)
         player.release()
         media?.let(::releaseFile)
         scope.cancel()
+    }
+
+    private fun loadChapters(m: PlayableMedia) {
+        chaptersLoadedFor = m
+        val durationMs = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: m.durationMs
+        chapterJob = scope.launch(Dispatchers.IO) {
+            val parsed = runCatching {
+                val reader = chapterReader(m) ?: return@runCatching emptyList()
+                dev.yourstream.playback.stream.ChapterParser.parse(reader, durationMs)
+            }.getOrDefault(emptyList())
+            val skips = dev.yourstream.playback.stream.SkipDetector.detect(parsed, durationMs)
+            launch(Dispatchers.Main) {
+                chapterJob = null
+                if (!released && media === m) {
+                    chapters = parsed
+                    skipSegments = skips
+                    publish()
+                }
+            }
+        }
+    }
+
+    private fun chapterReader(m: PlayableMedia): dev.yourstream.playback.stream.RandomAccessReader? {
+        if (m.isLocal) {
+            val uri = android.net.Uri.parse(m.localUri ?: return null)
+            return object : dev.yourstream.playback.stream.RandomAccessReader {
+                override val size: Long = m.sizeBytes
+                override suspend fun readAt(position: Long, buffer: ByteArray, offset: Int, length: Int): Int {
+                    return appContext.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                        java.io.FileInputStream(pfd.fileDescriptor).channel.use { ch ->
+                            if (position >= ch.size()) return@use -1
+                            ch.read(java.nio.ByteBuffer.wrap(buffer, offset, length), position)
+                        }
+                    } ?: -1
+                }
+            }
+        }
+        if (m.sizeBytes <= 0L) return null
+        if (m.isSplit) {
+            val layout = SplitLayout(m.parts.map { it.sizeBytes })
+            return object : dev.yourstream.playback.stream.RandomAccessReader {
+                override val size: Long = layout.total
+                override suspend fun readAt(position: Long, buffer: ByteArray, offset: Int, length: Int): Int {
+                    if (position < 0L || position >= layout.total) return -1
+                    val (pieceIdx, inPiece) = layout.locate(position)
+                    val part = m.parts[pieceIdx]
+                    val want = minOf(length.toLong(), part.sizeBytes - inPiece).toInt()
+                    return streamer.readIfAvailable(part.fileId, inPiece, buffer, offset, want)
+                }
+            }
+        }
+        return object : dev.yourstream.playback.stream.RandomAccessReader {
+            override val size: Long = m.sizeBytes
+            override suspend fun readAt(position: Long, buffer: ByteArray, offset: Int, length: Int): Int {
+                if (position < 0L || position >= m.sizeBytes) return -1
+                return streamer.readIfAvailable(m.fileId, position, buffer, offset, length)
+            }
+        }
     }
 
     // ------------------------------------------------------------------ state
@@ -549,6 +684,9 @@ class TelegramPlaybackController(
             recovery = recovery ?: "waiting for network".takeIf { networkUp == false && error == null && (status == PlaybackStatus.PREPARING || status == PlaybackStatus.BUFFERING) },
             speed = player.playbackParameters.speed,
             format = streamFormat(format, player.audioFormat),
+            audioBoostPercent = audioBooster.boostPercent,
+            chapters = chapters,
+            skipSegments = skipSegments,
         )
     }
 
@@ -714,7 +852,7 @@ fun PlaybackException.toPlaybackError(): PlaybackError {
         in 3000..3999 -> PlaybackError(PlaybackErrorKind.UNSUPPORTED_FORMAT, message ?: errorCodeName, false, errorCode)
         PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED, PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES ->
             PlaybackError(PlaybackErrorKind.UNSUPPORTED_FORMAT, message ?: errorCodeName, false, errorCode)
-        in 4000..4999 -> PlaybackError(PlaybackErrorKind.DECODER, message ?: errorCodeName, false, errorCode)
+        in 4000..4999, in 5000..5999 -> PlaybackError(PlaybackErrorKind.DECODER, message ?: errorCodeName, false, errorCode)
         else -> PlaybackError(PlaybackErrorKind.UNKNOWN, message ?: errorCodeName, false, errorCode)
     }
 }

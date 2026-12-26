@@ -925,4 +925,24 @@
     <string name="title_powered_by_tmdb">Powered by TMDB</string>
     <string name="settings_haptics">Haptic feedback</string>
     <string name="settings_haptics_detail">A light vibration when you switch tabs, toggle a setting, play, seek or swipe in the player.</string>
+    <!-- Playback engine upgrades -->
+    <string name="settings_match_frame_rate">Match display frame rate</string>
+    <string name="settings_match_frame_rate_detail">Adjust screen refresh rate to match the video when supported seamlessly.</string>
+    <string name="settings_dv_fallback">Dolby Vision base-layer fallback</string>
+    <string name="settings_dv_fallback_detail">Play Dolby Vision titles with HEVC/AVC decoders if hardware Dolby Vision looks wrong or fails.</string>
+    <string name="settings_hdr10_plus">Strip HDR10+ metadata</string>
+    <string name="settings_hdr10_plus_detail">Remove dynamic HDR10+ SEI metadata for devices with unstable HDR10+ decoders.</string>
+    <string name="player_pill_boost">Boost</string>
+    <string name="player_boost">Volume boost</string>
+    <string name="player_boost_off">Off (100%)</string>
+    <string name="player_boost_value">+%1$d%%</string>
+    <string name="player_boost_warning">High boost may clip loud scenes.</string>
+    <string name="player_pill_chapters">Chapters</string>
+    <string name="player_chapters">Chapters</string>
+    <string name="player_skip_intro">Skip intro</string>
+    <string name="player_skip_recap">Skip recap</string>
+    <string name="player_skip_credits">Skip credits</string>
+    <string name="player_pill_external">External</string>
+    <string name="player_open_external">Open in external player</string>
+    <string name="player_no_external_app">No external video player found.</string>
 </resources>
