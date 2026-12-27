@@ -7,6 +7,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioOffloadSupport
 import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecRenderer
@@ -231,21 +232,21 @@ class AppMediaCodecSelector(
 
 @OptIn(UnstableApi::class)
 class ControllableAudioSink(
-    private val delegate: AudioSink,
+    delegate: AudioSink,
     private val forcePcm: () -> Boolean,
-) : AudioSink by delegate {
+) : ForwardingAudioSink(delegate) {
     override fun supportsFormat(format: Format): Boolean {
         if (forcePcm() && format.sampleMimeType != MimeTypes.AUDIO_RAW) return false
-        return delegate.supportsFormat(format)
+        return super.supportsFormat(format)
     }
 
     override fun getFormatSupport(format: Format): Int {
         if (forcePcm() && format.sampleMimeType != MimeTypes.AUDIO_RAW) return AudioSink.SINK_FORMAT_UNSUPPORTED
-        return delegate.getFormatSupport(format)
+        return super.getFormatSupport(format)
     }
 
     override fun getFormatOffloadSupport(format: Format): AudioOffloadSupport {
         if (forcePcm() && format.sampleMimeType != MimeTypes.AUDIO_RAW) return AudioOffloadSupport.DEFAULT_UNSUPPORTED
-        return delegate.getFormatOffloadSupport(format)
+        return super.getFormatOffloadSupport(format)
     }
 }

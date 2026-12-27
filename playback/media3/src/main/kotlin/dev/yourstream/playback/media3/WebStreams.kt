@@ -81,10 +81,11 @@ private class AppRenderers(
     }
 
     override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink {
-        val sink = androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
-            .setEnableFloatOutput(enableFloatOutput)
-            .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-            .build()
+        val sink = super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)
+            ?: androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                .build()
         return ControllableAudioSink(sink) { codecState.forcePcmAudio }
     }
 

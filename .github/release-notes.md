@@ -1,4 +1,9 @@
-## What's new in 0.16.2
+## What's new in 0.16.3
+
+- **Fixed crash when starting movie playback:** replaced Kotlin interface delegation on Media3's `AudioSink` with `ForwardingAudioSink` to fix an infinite recursion `StackOverflowError` in `AudioSink.configure(...)`, and forwarded `MediaCodecAdapter` default methods (`useBuffer`, `registerOnBufferAvailableListener`) while only wrapping HEVC/DV codecs when HDR10+ stripping is enabled.
+- Added Robolectric regression tests covering `ControllableAudioSink`, `Hdr10PlusMaskingCodecAdapter`, and MP4 playback with both audio and video enabled.
+
+### Earlier in 0.16.2
 
 - **Floating Ink Dock (Manga UI):** new default navigation bar for the Manga look with a crisp `2.5 dp` ink outline, hard offset ink shadow, sliding solid-ink active block with inverted paper icon/label, Manga Red top notch, Paper/Ink light & dark modes, and adaptive scroll-to-compact sizing. Also selectable explicitly under **Settings → Layout → Navigation bar → Ink Dock** (`Panel Grid` remains available).
 - **Signed release builds:** now signed with the repository's release keystore and bundled Telegram API credentials so future releases install cleanly as updates over `0.16.2`.

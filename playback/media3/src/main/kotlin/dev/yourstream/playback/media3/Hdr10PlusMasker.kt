@@ -3,6 +3,7 @@ package dev.yourstream.playback.media3
 import android.media.MediaCodec
 import androidx.annotation.OptIn
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.ThrowingRunnable
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
 import java.io.ByteArrayOutputStream
@@ -200,25 +201,37 @@ class Hdr10PlusMaskingCodecAdapter(
     private val delegate: MediaCodecAdapter,
     private val enabled: () -> Boolean,
 ) : MediaCodecAdapter by delegate {
+    override fun <E : Exception> useBuffer(runnable: ThrowingRunnable<E>) {
+        delegate.useBuffer(runnable)
+    }
+
+    override fun registerOnBufferAvailableListener(
+        listener: MediaCodecAdapter.OnBufferAvailableListener,
+    ): Boolean = delegate.registerOnBufferAvailableListener(listener)
+
     override fun queueInputBuffer(index: Int, offset: Int, size: Int, presentationTimeUs: Long, flags: Int) {
         if (enabled() && size > 0 && (flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
-            val replacedSize = runCatching {
-                val buf = delegate.getInputBuffer(index) ?: return@runCatching null
-                val reader = buf.duplicate()
-                reader.position(offset)
-                reader.limit(offset + size)
-                val raw = ByteArray(size)
-                reader.get(raw)
-                val stripped = HevcHdr10PlusStripper.strip(raw) ?: return@runCatching null
-                if (stripped.size > size) return@runCatching null
-                val writer = buf.duplicate()
-                writer.position(offset)
-                writer.limit(offset + size)
-                writer.put(stripped)
-                stripped.size
-            }.getOrNull()
-            if (replacedSize != null) {
-                delegate.queueInputBuffer(index, offset, replacedSize, presentationTimeUs, flags)
+            var replacedSize: Int? = null
+            runCatching {
+                delegate.useBuffer(ThrowingRunnable<RuntimeException> {
+                    val buf = delegate.getInputBuffer(index) ?: return@ThrowingRunnable
+                    val reader = buf.duplicate()
+                    reader.position(offset)
+                    reader.limit(offset + size)
+                    val raw = ByteArray(size)
+                    reader.get(raw)
+                    val stripped = HevcHdr10PlusStripper.strip(raw) ?: return@ThrowingRunnable
+                    if (stripped.size > size) return@ThrowingRunnable
+                    val writer = buf.duplicate()
+                    writer.position(offset)
+                    writer.limit(offset + size)
+                    writer.put(stripped)
+                    replacedSize = stripped.size
+                })
+            }
+            val newSize = replacedSize
+            if (newSize != null) {
+                delegate.queueInputBuffer(index, offset, newSize, presentationTimeUs, flags)
                 return
             }
         }
@@ -233,9 +246,11 @@ class Hdr10PlusMaskingCodecAdapterFactory(
 ) : MediaCodecAdapter.Factory {
     override fun createAdapter(configuration: MediaCodecAdapter.Configuration): MediaCodecAdapter {
         val adapter = delegate.createAdapter(configuration)
-        val shouldWrap = configuration.codecInfo.mimeType == MimeTypes.VIDEO_H265 ||
-            configuration.format.sampleMimeType == MimeTypes.VIDEO_H265 ||
-            configuration.format.sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION
+        val shouldWrap = enabled() && (
+            configuration.codecInfo.mimeType == MimeTypes.VIDEO_H265 ||
+                configuration.format.sampleMimeType == MimeTypes.VIDEO_H265 ||
+                configuration.format.sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION
+            )
         return if (shouldWrap) Hdr10PlusMaskingCodecAdapter(adapter, enabled) else adapter
     }
 }
