@@ -1,4 +1,9 @@
-## What's new in 0.16.1
+## What's new in 0.16.2
+
+- **Floating Ink Dock (Manga UI):** new default navigation bar for the Manga look with a crisp `2.5 dp` ink outline, hard offset ink shadow, sliding solid-ink active block with inverted paper icon/label, Manga Red top notch, Paper/Ink light & dark modes, and adaptive scroll-to-compact sizing. Also selectable explicitly under **Settings → Layout → Navigation bar → Ink Dock** (`Panel Grid` remains available).
+- **Signed release builds:** now signed with the repository's release keystore and bundled Telegram API credentials so future releases install cleanly as updates over `0.16.2`.
+
+### Earlier in 0.16.1
 
 - **Faster startup & seeking:** stream warm-up (head + container index tail prefetch on Details and Continue Watching honoring Data Saver and Wi-Fi), in-memory hot-slice cache, 64 KiB read-ahead buffering, and container MIME hints to skip unnecessary extractor probing.
 - **Automatic codec recovery & external player:** multi-step audio/video decoder recovery ladder (PCM fallback, FFmpeg audio, Dolby Vision base layer, tunneling disable, HDR10+ SEI stripping, codec exclusion, software video fallback) plus one-tap **Open in external player** (with a loopback HTTP Range proxy for single and split Telegram files) from both player controls and error overlays.

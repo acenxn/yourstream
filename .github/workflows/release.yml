@@ -44,7 +44,7 @@ permissions:
 env:
   TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
   # SHA-256 of the release signing certificate (public; from apksigner verify --print-certs).
-  RELEASE_CERT_SHA256: 35249306d50c7079e8c6d8cd0a9ba6d99ab77204d934f544de2f9911e79907b2
+  RELEASE_CERT_SHA256: 0c4d71b1719ce003f63da664e4b6345e24dcf69478ddcf87114e7c03ebf994a1
 
 jobs:
   # "promote": an already published pre-release becomes the latest release, which the in-app
