@@ -1,9 +1,9 @@
-## What's new in 0.16.0
+## What's new in 0.16.1
 
-- **Playback & streaming reliability:** fixed low-RAM / high-bitrate buffering crashes, network-switch bandwidth drops, prefetch races, split/local next-episode prefetching, offline download deletion, Hindi (`.hi.srt`) & Arabic/Cyrillic subtitle detection, and torrent piece leaks / mutex stalls.
-- **Player & UI fixes:** fixed swipe-to-seek and hold-for-2x-speed gestures, torrent stream playback navigation, episode-switch fullscreen/orientation/PiP transitions, player retry recovery, 30 s Home "For You" cold-start delay, Android TV controls and tablet/nav insets, and TalkBack switch accessibility.
-- **Telegram, indexing & library:** prevented live updates from stalling TDLib streaming, added global `FLOOD_WAIT` backoff, fixed premature backfill stops, fixed `DD`/`AAC` title corruption and FTS combining-mark crashes, preserved user/metadata titles during library sync, and hardened local folder & database recovery.
-- **Security, privacy & updater:** complete sign-out data wipe across all caches and search history, redacted add-on/debrid tokens in logs, blocked LAN/tokenized poster proxy leaks, hardened add-on manifest and URL validation, prevented silent progress-sync overwrites, moved APK install I/O off the main thread, and added `POST_NOTIFICATIONS` for Android 13+ media controls.
+- **Faster startup & seeking:** stream warm-up (head + container index tail prefetch on Details and Continue Watching honoring Data Saver and Wi-Fi), in-memory hot-slice cache, 64 KiB read-ahead buffering, and container MIME hints to skip unnecessary extractor probing.
+- **Automatic codec recovery & external player:** multi-step audio/video decoder recovery ladder (PCM fallback, FFmpeg audio, Dolby Vision base layer, tunneling disable, HDR10+ SEI stripping, codec exclusion, software video fallback) plus one-tap **Open in external player** (with a loopback HTTP Range proxy for single and split Telegram files) from both player controls and error overlays.
+- **Display & HDR controls:** seamless display frame-rate matching, Dolby Vision base-layer fallback, and HDR10+ metadata stripping toggles in Settings → Playback.
+- **Volume boost & Chapters / Skip Intro:** `LoudnessEnhancer` audio boost (`+25%` to `+100%`) in both Telegram and add-on stream players, MKV/MP4 chapter parsing with timeline markers and a Chapters panel, and automatic **Skip Intro / Recap / Credits** pills.
 
 ## YourStream
 
