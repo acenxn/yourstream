@@ -800,7 +800,8 @@
     <string name="layout_show_cast">Cast</string>
     <string name="layout_group_nav_style">Navigation bar</string>
     <string name="layout_nav_style">Style</string>
-    <string name="layout_nav_style_detail">Adaptive: a floating bar that shrinks to icons while you scroll down and grows back when you scroll up (in the manga look: Panel Grid).</string>
+    <string name="layout_nav_style_detail">Adaptive: a floating bar that shrinks to icons while you scroll down and grows back when you scroll up (in the manga look: Floating Ink Dock).</string>
+    <string name="layout_nav_ink_dock">Ink Dock</string>
     <string name="layout_nav_expanded">Always expanded</string>
     <string name="layout_nav_compact">Always compact</string>
     <string name="layout_nav_preview">Preview</string>

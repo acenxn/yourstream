@@ -32,14 +32,17 @@ enum class DetailBackground { NORMAL, CINEMATIC }
 enum class EpisodeCards { LIST, HORIZONTAL }
 
 /**
- * The phone navigation bar, as Nuvio offers it. ADAPTIVE: Nuvio's floating bar that shrinks to
- * icons while scrolling down and grows back when scrolling up (in the manga look: the Panel
- * Grid); EXPANDED / COMPACT: the floating bar always with names / always icons only; PANELS: the
- * manga panel grid; CLASSIC: the Material bar under the content.
+ * The phone navigation bar, as Nuvio offers it. ADAPTIVE: a floating bar that shrinks to icons
+ * while scrolling down and grows back when scrolling up (in the manga look: [FloatingInkDock],
+ * otherwise the glass [FloatingNavigationBar]); INK_DOCK: the manga floating ink dock always
+ * expanded; EXPANDED / COMPACT: the glass floating bar always with names / always icons only;
+ * PANELS: the manga panel grid; CLASSIC: the Material bar under the content.
  */
-enum class NavStyle { ADAPTIVE, EXPANDED, COMPACT, PANELS, CLASSIC;
-    /** What the bar is in [manga] look: floating (and whether it adapts), panels or classic. */
-    fun floating(manga: Boolean): Boolean = this == EXPANDED || this == COMPACT || (this == ADAPTIVE && !manga)
+enum class NavStyle { ADAPTIVE, INK_DOCK, EXPANDED, COMPACT, PANELS, CLASSIC;
+    /** Whether the bar floats over the content in the [manga] look. */
+    fun floating(manga: Boolean): Boolean = this == INK_DOCK || this == EXPANDED || this == COMPACT || this == ADAPTIVE
+    /** Whether the bar uses the glass glow option in the [manga] look. */
+    fun supportsGlow(manga: Boolean): Boolean = this == EXPANDED || this == COMPACT || (this == ADAPTIVE && !manga)
 }
 
 /**

@@ -192,13 +192,13 @@ internal fun layoutEntries(): List<SettingEntry> = buildList {
 
     // ---- Navigation bar
     val na = SettingsPage.LAYOUT_NAVIGATION
-    add(entry("nav-style", na, R.string.layout_group_nav_style, R.string.layout_nav_style, "adaptive panel floating classic") {
+    add(entry("nav-style", na, R.string.layout_group_nav_style, R.string.layout_nav_style, "adaptive ink dock panel floating classic") {
         Chips(stringResource(R.string.layout_nav_style), NavStyle.entries.map { it to navStyleLabel(it) }, prefs.layout.navStyle, "pref-nav-style",
             stringResource(R.string.layout_nav_style_detail)) { change(prefs.copy(layout = prefs.layout.copy(navStyle = it))) }
     })
     add(entry("nav-preview", na, R.string.layout_group_nav_style, R.string.layout_nav_preview, "preview try") { NavPreview(prefs) })
     add(entry("nav-glow", na, R.string.layout_group_nav_style, R.string.layout_nav_glow, "glow light",
-        shown = { it.prefs.layout.navStyle.floating(it.prefs.style == UiStyle.MANGA) }) {
+        shown = { it.prefs.layout.navStyle.supportsGlow(it.prefs.style == UiStyle.MANGA) }) {
         SettingToggle(stringResource(R.string.layout_nav_glow), stringResource(R.string.layout_nav_glow_detail), AppIcons.Palette, prefs.layout.navGlow, "pref-nav-glow") {
             change(prefs.copy(layout = prefs.layout.copy(navGlow = it)))
         }
@@ -232,7 +232,7 @@ internal fun layoutSummary(page: SettingsPage, host: SettingsHost): String? {
         ).joinToString(" · ")
         SettingsPage.LAYOUT_NAVIGATION -> listOfNotNull(
             navStyleLabel(l.navStyle),
-            stringResource(if (l.navGlow) R.string.layout_glow_on else R.string.layout_glow_off).takeIf { l.navStyle.floating(host.prefs.style == UiStyle.MANGA) },
+            stringResource(if (l.navGlow) R.string.layout_glow_on else R.string.layout_glow_off).takeIf { l.navStyle.supportsGlow(host.prefs.style == UiStyle.MANGA) },
         ).joinToString(" · ")
         else -> null
     }
@@ -241,6 +241,7 @@ internal fun layoutSummary(page: SettingsPage, host: SettingsHost): String? {
 @Composable
 internal fun navStyleLabel(s: NavStyle) = stringResource(when (s) {
     NavStyle.ADAPTIVE -> R.string.layout_nav_adaptive
+    NavStyle.INK_DOCK -> R.string.layout_nav_ink_dock
     NavStyle.EXPANDED -> R.string.layout_nav_expanded
     NavStyle.COMPACT -> R.string.layout_nav_compact
     NavStyle.PANELS -> R.string.layout_nav_panels
@@ -290,7 +291,6 @@ internal fun <T> Chips(title: String, options: List<Pair<T, String>>, selected: 
 private fun NavPreview(prefs: AppSettings) {
     var tab by remember { mutableStateOf(dev.yourstream.ui.screens.navigation.TopLevel.HOME) }
     var compact by remember { mutableStateOf(false) }
-    val manga = prefs.style == UiStyle.MANGA
     val connection = remember {
         object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
             override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
@@ -306,7 +306,7 @@ private fun NavPreview(prefs: AppSettings) {
                 modifier = Modifier.size(width = 56.dp, height = 40.dp)) {} }
         }
         androidx.compose.runtime.CompositionLocalProvider(LocalAppSettings provides prefs) {
-            dev.yourstream.ui.screens.navigation.MainNavigationBar(tab, { tab = it }, compactHint = compact && prefs.layout.navStyle == NavStyle.ADAPTIVE && !manga)
+            dev.yourstream.ui.screens.navigation.MainNavigationBar(tab, { tab = it }, compactHint = compact && prefs.layout.navStyle == NavStyle.ADAPTIVE)
         }
         Text(stringResource(R.string.layout_nav_preview_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp))

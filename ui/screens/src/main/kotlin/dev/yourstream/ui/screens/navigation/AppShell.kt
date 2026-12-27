@@ -219,12 +219,14 @@ private fun TvShell(current: TopLevel?, onSelect: (TopLevel) -> Unit, content: @
 }
 
 /**
- * The phone's navigation, with the [MAIN_TABS]: the manga style's printed strip
- * ([MangaNavigationBar]), or a Material 3 navigation bar in the classic style. Each item is a
+ * The phone's navigation, with the [MAIN_TABS]: the manga style's floating dock
+ * ([FloatingInkDock]), its slanted strip ([MangaNavigationBar]), the glass floating pill
+ * ([FloatingNavigationBar]), or a Material 3 navigation bar in the classic style. Each item is a
  * full-height tab ("tab" role, selected state for screen readers). The style is chosen in Settings →
- * Layout → Navigation bar (Adaptive: Panel Grid in the manga style, this classic bar otherwise;
- * or Panel Grid, Floating, Classic). Tab names show under every icon, or only under the selected
- * one; the names stay in the accessibility tree either way.
+ * Layout → Navigation bar (Adaptive: Floating Ink Dock in the manga style, the glass floating bar
+ * otherwise; or Ink Dock, Always expanded, Always compact, Panel Grid, Classic). Tab names show
+ * under every icon, or only under the selected one; the names stay in the accessibility tree either
+ * way.
  *
  * The classic bar is built from M3's own container colours, elevation, insets and
  * [NavigationBarItem]s, without the 8 dp gaps `NavigationBar` puts between items (with six tabs
@@ -235,14 +237,15 @@ fun MainNavigationBar(current: TopLevel?, onSelect: (TopLevel) -> Unit, modifier
     val settings = dev.yourstream.ui.screens.settings.LocalAppSettings.current
     val labels = settings.dockLabels
     val manga = dev.yourstream.ui.core.LocalMangaStyle.current
-    // Settings → Layout → Navigation bar → Style (Nuvio's): Adaptive, Always expanded, Always
-    // compact, Panel Grid, Classic. Adaptive is Nuvio's floating bar (Panel Grid in the manga look).
+    // Settings → Layout → Navigation bar → Style: Adaptive, Ink Dock, Always expanded, Always
+    // compact, Panel Grid, Classic. Adaptive floats (Floating Ink Dock in the manga look).
     when (settings.layout.navStyle) {
+        dev.yourstream.ui.screens.settings.NavStyle.INK_DOCK -> { FloatingInkDock(current, onSelect, labels, modifier); return }
         dev.yourstream.ui.screens.settings.NavStyle.PANELS -> { MangaNavigationBar(current, onSelect, labels, modifier); return }
         dev.yourstream.ui.screens.settings.NavStyle.EXPANDED -> { FloatingNavigationBar(current, onSelect, labels, settings.layout.navGlow, modifier); return }
         dev.yourstream.ui.screens.settings.NavStyle.COMPACT -> { FloatingNavigationBar(current, onSelect, labels, settings.layout.navGlow, modifier, compact = true); return }
         dev.yourstream.ui.screens.settings.NavStyle.ADAPTIVE -> {
-            if (manga) MangaNavigationBar(current, onSelect, labels, modifier)
+            if (manga) FloatingInkDock(current, onSelect, labels, modifier, compact = compactHint)
             else FloatingNavigationBar(current, onSelect, labels, settings.layout.navGlow, modifier, compact = compactHint)
             return
         }

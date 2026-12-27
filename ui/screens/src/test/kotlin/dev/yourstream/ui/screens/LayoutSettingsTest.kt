@@ -125,6 +125,10 @@ class LayoutSettingsTest {
 
         page = SettingsPage.LAYOUT_NAVIGATION
         compose.onNodeWithTag("pref-nav-glow").assertDoesNotExist()
+        compose.onNodeWithTag("pref-nav-style:Ink Dock").performClick()
+        assertEquals(NavStyle.INK_DOCK, prefs.layout.navStyle)
+        compose.onNodeWithTag("pref-nav-glow").assertDoesNotExist()
+        compose.onNodeWithTag("nav:ink-dock").assertExists()
         compose.onNodeWithTag("pref-nav-style:Always expanded").performClick()
         compose.onNodeWithTag("settings").performScrollToNode(hasTestTag("pref-nav-glow"))
         compose.onNodeWithTag("pref-nav-glow").performClick()
@@ -351,5 +355,62 @@ class LayoutSettingsTest {
             with(compose.density) { n.size.height.toDp().value < 47.5f }
         }
         assertTrue(small.isEmpty(), "compact touch targets under 48 dp: ${small.map { it.size }}")
+    }
+
+    @Test
+    fun mangaAdaptiveUsesFloatingInkDockShrinksAndKeepsTouchTargets() {
+        val settings = AppSettings(style = dev.yourstream.ui.screens.settings.UiStyle.MANGA, layout = LayoutSettings(navStyle = NavStyle.ADAPTIVE))
+        val selected = mutableListOf<TopLevel>()
+        compose.setContent {
+            CompositionLocalProvider(LocalAppSettings provides settings) {
+                YourStreamTheme(WindowLayout.COMPACT, manga = true) {
+                    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.width(320.dp)) {
+                        dev.yourstream.ui.screens.navigation.AdaptiveShell(WindowLayout.COMPACT, TopLevel.HOME, { selected += it }) { m ->
+                            androidx.compose.foundation.lazy.LazyColumn(m.testTag("content")) {
+                                items(60) { androidx.compose.material3.Text("Row $it", androidx.compose.ui.Modifier.padding(16.dp)) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("nav:ink-dock").assertExists()
+        compose.onNodeWithTag("nav:ink-notch", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("nav:capsule", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("nav:expanded").assertExists()
+        val expandedSmall = compose.onAllNodes(androidx.compose.ui.test.hasClickAction()).fetchSemanticsNodes().filter { n ->
+            with(compose.density) { n.size.width.toDp().value < 47.5f || n.size.height.toDp().value < 47.5f }
+        }
+        assertTrue(expandedSmall.isEmpty(), "expanded ink dock touch targets under 48 dp: ${expandedSmall.map { it.size }}")
+
+        compose.onNodeWithTag("nav:SEARCH").performClick()
+        assertEquals(listOf(TopLevel.SEARCH), selected)
+
+        compose.onNodeWithTag("content").performTouchInput { swipeUp() }
+        compose.onNodeWithTag("nav:compact").assertExists()
+        val compactSmall = compose.onAllNodes(androidx.compose.ui.test.hasClickAction()).fetchSemanticsNodes().filter { n ->
+            with(compose.density) { n.size.width.toDp().value < 47.5f || n.size.height.toDp().value < 47.5f }
+        }
+        assertTrue(compactSmall.isEmpty(), "compact ink dock touch targets under 48 dp: ${compactSmall.map { it.size }}")
+
+        compose.onNodeWithTag("content").performTouchInput { swipeDown() }
+        compose.onNodeWithTag("nav:expanded").assertExists()
+    }
+
+    @Test
+    fun inkDockStylePersistsAndGlowPredicatesMatchBars() {
+        val store = AppPreferences(context)
+        store.update { it.copy(layout = it.layout.copy(navStyle = NavStyle.INK_DOCK)) }
+        assertEquals(NavStyle.INK_DOCK, AppPreferences(context).settings.value.layout.navStyle)
+
+        assertTrue(NavStyle.ADAPTIVE.floating(manga = true))
+        assertTrue(!NavStyle.ADAPTIVE.supportsGlow(manga = true))
+        assertTrue(NavStyle.ADAPTIVE.supportsGlow(manga = false))
+        assertTrue(NavStyle.INK_DOCK.floating(manga = true))
+        assertTrue(NavStyle.INK_DOCK.floating(manga = false))
+        assertTrue(!NavStyle.INK_DOCK.supportsGlow(manga = true))
+        assertTrue(!NavStyle.INK_DOCK.supportsGlow(manga = false))
+        assertTrue(!NavStyle.PANELS.floating(manga = true))
+        assertTrue(!NavStyle.CLASSIC.floating(manga = false))
     }
 }
