@@ -135,7 +135,7 @@ class LayoutSettingsTest {
         compose.onNodeWithTag("settings").performScrollToNode(hasTestTag("pref-nav-glow"))
         compose.onNodeWithTag("pref-nav-glow").performClick()
         assertEquals(NavStyle.EXPANDED, prefs.layout.navStyle)
-        assertEquals(true, prefs.layout.navGlow)
+        assertEquals(false, prefs.layout.navGlow)
 
         page = SettingsPage.LAYOUT_DETAIL
         compose.onNodeWithTag("pref-episode-cards:Horizontal").performClick()
@@ -327,6 +327,14 @@ class LayoutSettingsTest {
         assertEquals(listOf(true), changes)
         drag(2f)
         assertEquals(listOf(true, false), changes, "61 px up: expanded")
+        drag(-65f)
+        assertEquals(listOf(true, false, true), changes)
+        scroll.onPostScroll(
+            consumed = androidx.compose.ui.geometry.Offset.Zero,
+            available = androidx.compose.ui.geometry.Offset(0f, 10f),
+            source = androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput,
+        )
+        assertEquals(listOf(true, false, true, false), changes, "hitting top of list auto-expands")
     }
 
     @Test
@@ -339,18 +347,18 @@ class LayoutSettingsTest {
                 }
             }
         }
-        // The tab area, inside the bar's 5 dp margin: 54 dp with names, 48 dp (still touchable) without.
+        // The capsule area inside the bar's 4 dp margin: 56 dp expanded (64 - 8), 40 dp compact (48 - 8).
         fun barHeight() = with(compose.density) { compose.onNodeWithTag("nav:capsule", useUnmergedTree = true).fetchSemanticsNode().size.height.toDp().value }
-        assertEquals(54f, barHeight(), 0.5f)
+        assertEquals(56f, barHeight(), 0.5f)
         compose.onNodeWithText("Library", useUnmergedTree = true).assertExists()
         compose.mainClock.autoAdvance = false
         compact = true
         androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
         compose.mainClock.advanceTimeBy(100)
         val midway = barHeight()
-        assertTrue(midway < 54f && midway > 48f, "midway through the fold: $midway dp")
+        assertTrue(midway < 56f && midway > 40f, "midway through the fold: $midway dp")
         compose.mainClock.advanceTimeBy(400)
-        assertEquals(48f, barHeight(), 0.5f)
+        assertEquals(40f, barHeight(), 0.5f)
         compose.onNodeWithText("Library", useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithTag("nav:capsule", useUnmergedTree = true).assertExists()
         val small = compose.onAllNodes(androidx.compose.ui.test.hasClickAction()).fetchSemanticsNodes().filter { n ->

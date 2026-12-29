@@ -80,7 +80,11 @@ private fun Message(
     tag: String, icon: ImageVector, title: String, detail: String?, action: String?, onAction: (() -> Unit)?, modifier: Modifier,
     polite: Boolean = true, extraActions: (@Composable RowScope.() -> Unit)? = null,
 ) {
-    Box(modifier.fillMaxSize().padding(LocalDimens.current.gutter).testTag(tag), contentAlignment = Alignment.Center) {
+    val d = LocalDimens.current
+    Box(
+        modifier.fillMaxSize().padding(start = d.gutter, top = d.gutter, end = d.gutter, bottom = d.gutter + LocalBottomClearance.current).testTag(tag),
+        contentAlignment = Alignment.Center,
+    ) {
         Column(
             Modifier.widthIn(max = 520.dp).semantics { liveRegion = if (polite) LiveRegionMode.Polite else LiveRegionMode.Assertive },
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -132,7 +136,7 @@ fun <T : Any> PagedContent(
         refresh is LoadState.Loading && items.itemCount == 0 -> loading()
         refresh is LoadState.Error && items.itemCount == 0 -> ErrorState(errorOf(refresh.error), modifier) { items.retry() }
         refresh is LoadState.NotLoading && items.itemCount == 0 -> EmptyState(empty, modifier, onEmptyAction)
-        else -> Box(modifier) { content(items) }
+        else -> Box(modifier.fillMaxSize()) { content(items) }
     }
 }
 

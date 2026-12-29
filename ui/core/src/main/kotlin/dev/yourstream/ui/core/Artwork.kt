@@ -111,15 +111,20 @@ val BottomScrim: Brush = Brush.verticalGradient(0f to Color.Transparent, 0.45f t
  * watched title reads as one bar at a glance.
  */
 @Composable
-fun ProgressLine(progress: Float, modifier: Modifier = Modifier, trackColor: Color = Color.White.copy(alpha = 0.25f)) {
+fun ProgressLine(
+    progress: Float,
+    modifier: Modifier = Modifier,
+    trackColor: Color = Color.White.copy(alpha = 0.25f),
+    color: Color = if (LocalMangaStyle.current) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+) {
     val manga = LocalMangaStyle.current
     androidx.compose.material3.LinearProgressIndicator(
         progress = { progress.coerceIn(0f, 1f) },
         modifier = modifier
-            .height(if (manga) 3.dp else 4.dp)
+            .height(if (manga) 3.dp else 3.5.dp)
             .then(if (manga) Modifier else Modifier.then(Modifier.graphicsLayer { clip = true; shape = androidx.compose.foundation.shape.CircleShape })),
         // Manga: progress is the one red accent on the page.
-        color = if (manga) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+        color = color,
         trackColor = trackColor,
         strokeCap = if (manga) androidx.compose.ui.graphics.StrokeCap.Butt else androidx.compose.ui.graphics.StrokeCap.Round,
         gapSize = 0.dp,

@@ -23,7 +23,7 @@ internal data class JellyFrame(
     val glowOpacity: Float = 0f,
 )
 
-/** Spring-driven state for NuvioMobile's draggable floating navigation capsule (5 dp inset). */
+/** Spring-driven state for NuvioMobile's draggable floating navigation capsule (4 dp inset). */
 @Stable
 internal class JellyMotion(initialIndex: Int, count: Int) {
     private val position = JellySpring(initialIndex.coerceAtLeast(0).toDouble(), 1000.0, 1.0)
@@ -52,7 +52,7 @@ internal class JellyMotion(initialIndex: Int, count: Int) {
     private var height = 64.0
     private var tabCount = count
     private val maxIndex get() = (tabCount - 1).coerceAtLeast(0)
-    private val tabWidth get() = ((width - 10.0) / tabCount.coerceAtLeast(1)).coerceAtLeast(0.0)
+    private val tabWidth get() = ((width - 8.0) / tabCount.coerceAtLeast(1)).coerceAtLeast(0.0)
 
     var dragging = false
         private set
@@ -177,7 +177,7 @@ internal class JellyMotion(initialIndex: Int, count: Int) {
             !trackPress.isAtRest(1.0) || !glow.isAtRest(0.0)
     }
 
-    private fun indexAt(x: Double): Int = floor((x - 5.0) / tabWidth).toInt().coerceIn(0, maxIndex)
+    private fun indexAt(x: Double): Int = floor((x - 4.0) / tabWidth).toInt().coerceIn(0, maxIndex)
 
     private fun publish() {
         val speed = velocity.value / 10

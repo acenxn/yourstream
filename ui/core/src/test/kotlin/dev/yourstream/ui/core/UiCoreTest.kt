@@ -244,7 +244,7 @@ class UiComponentsTest {
                 }
             }
         }
-        compose.onNodeWithText("See all").assertExists()
+        compose.onNodeWithContentDescription("See all").assertExists()
         compose.onNodeWithTag("card:cp1").assertExists()
         compose.onNodeWithTag("card:cw1").assertExists()
         dark = false

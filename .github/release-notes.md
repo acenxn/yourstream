@@ -1,4 +1,12 @@
-## What's new in 0.16.4
+## What's new in 0.16.5
+
+- **Exact Nuvio Classic alignment, spacing & hero:** edge-to-edge full-bleed hero behind the status bar with a subtle top scrim, compact hero height so Continue Watching peeks into the first screen, tighter row rhythm (`10.dp` card gap, single-line poster titles, no dead vertical gaps), circular `32.dp` `( > )` section chevron buttons, subtle translucent `FROM TELEGRAM` pills, and refined Continue Watching wide cards with a top-right caption pill and crisp white progress bar.
+- **Nuvio liquid-glass floating navigation bar:** enabled AGSL chromatic-dispersion rim refraction and radial touch glow by default (with automatic migration from `0.16.4`), removed the muddy drop shadow behind the glass surface, matched Nuvio's `48.dp` → `64.dp` heights with `4.dp` inset and full-height touch targets, smoothed clipped label collapse with a `2.dp` icon shift, and added auto-expand when scrolling back to the top of a list.
+- **Removed the "For you" row** from Home and from **Settings → Layout → Home layout**.
+- **Fixed Library page glitches & 3-column grid:** stopped the filter bar from flashing before resolving to empty, made grids and empty/error states fill the viewport cleanly with bottom clearance above the floating nav bar, unified filter chip styling, and switched poster grids to Nuvio's responsive 3-column phone layout.
+- **Fixed Settings downward jump on navigation:** kept the floating shell's modifier chain and bottom clearance invariant during transitions and passed `WindowInsets(0)` with explicit `statusBarsPadding()` in `ScreenScaffold`.
+
+### Earlier in 0.16.4
 
 - **Nuvio-inspired Classic UI & Liquid-Glass navigation:** ported NuvioMobile's frosted liquid-glass floating navigation bar (powered by Haze 1.7.3 with optional AGSL chromatic-dispersion rim refraction on API 33+), spring-driven draggable jelly capsule physics, RTL-aware tab indexing, live glass `NavPreview`, flat divider Classic bar, obsidian `#0D0D0D` palette, card depth sheen, pill `See all` buttons, circular back/hero action buttons, and refined Search/Settings/Add-on/Stream cards.
 - **Minimal Manga editorial theme:** refined Paper (`#F4EFE4`) and Ink (`#111111`) palettes, crisp `1–1.5 dp` hairline borders without heavy comic shadows, clean sans-serif editorial typography, restrained Manga Red focal points, subtle dot-grid missing-poster placeholders, tabular episode numbers, vertical synopsis accent rules, and hairline-framed Search/Player/Settings sheets.

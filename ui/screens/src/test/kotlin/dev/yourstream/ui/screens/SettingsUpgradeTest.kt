@@ -40,4 +40,13 @@ class SettingsUpgradeTest {
     fun aFreshInstallHasTorrentsOff() {
         assertFalse(AppPreferences(context).settings.value.torrentStreaming)
     }
+
+    @Test
+    fun upgradingFromFormat2EnablesNavGlowOnce() {
+        prefs.edit().putInt("settings_format", 2).putBoolean("nav_glow", false).commit()
+        val store = AppPreferences(context)
+        assertTrue(store.settings.value.layout.navGlow, "upgrading from v0.16.4 turns liquid-glass glow on")
+        store.update { it.copy(layout = it.layout.copy(navGlow = false)) }
+        assertFalse(AppPreferences(context).settings.value.layout.navGlow, "explicitly disabling after upgrade persists")
+    }
 }

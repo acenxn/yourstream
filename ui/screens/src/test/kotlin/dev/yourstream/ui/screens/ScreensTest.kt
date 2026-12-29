@@ -693,4 +693,61 @@ class ScreensTest {
         compose.runOnIdle { navigator.back() }
         compose.onNodeWithText("details 42").assertExists() // "play next" replaced the player, it did not stack
     }
+
+    @Test
+    fun homeDoesNotRenderForYouRow() {
+        val forYou = dev.yourstream.ui.screens.home.ForYou(
+            "Tamil, action",
+            listOf(Tile(MediaCardModel("fy:1", "Vikram", "2022"), OpenTarget.Details(1))),
+        )
+        val state = HomeUiState(
+            null,
+            UiState.Empty(EmptyKind.LIBRARY_EMPTY),
+            UiState.Empty(EmptyKind.NOTHING_IN_PROGRESS),
+            libraryCount = 12,
+            forYou = UiState.Content(forYou),
+        )
+        set { HomeScreen(state, rows(), {}, {}, {}, {}, {}) }
+        compose.onNodeWithTag("for-you").assertDoesNotExist()
+        compose.onNodeWithText("For you").assertDoesNotExist()
+    }
+
+    @Test
+    fun libraryDoesNotFlashFilterBarWhileCountIsUnknown() {
+        val loading = androidx.paging.LoadStates(LoadState.Loading, LoadState.NotLoading(false), LoadState.NotLoading(false))
+        var state by mutableStateOf(BrowseUiState(count = null))
+        set {
+            val empty = androidx.compose.runtime.remember {
+                kotlinx.coroutines.flow.flowOf(PagingData.empty<Tile>(loading))
+            }
+            BrowseScreen("Library", EmptyKind.LIBRARY_EMPTY, state, empty.collectAsLazyPagingItems(), {}, {})
+        }
+        compose.onNodeWithTag("sort").assertDoesNotExist()
+        state = BrowseUiState(count = 0)
+        compose.onNodeWithTag("sort").assertDoesNotExist()
+        state = BrowseUiState(count = 12)
+        compose.onNodeWithTag("sort").assertExists()
+    }
+
+    @Test
+    fun floatingShellKeepsStableContentBoundsWhenHidingNavBar() {
+        var current by mutableStateOf<TopLevel?>(TopLevel.SETTINGS)
+        val settings = dev.yourstream.ui.screens.settings.AppSettings(style = dev.yourstream.ui.screens.settings.UiStyle.CLASSIC)
+        compose.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(dev.yourstream.ui.screens.settings.LocalAppSettings provides settings) {
+                YourStreamTheme(WindowLayout.COMPACT) {
+                    AdaptiveShell(WindowLayout.COMPACT, current, {}) { m ->
+                        androidx.compose.foundation.layout.Box(m) {
+                            Text("Settings header")
+                        }
+                    }
+                }
+            }
+        }
+        val beforeTop = compose.onNodeWithText("Settings header").fetchSemanticsNode().boundsInRoot.top
+        current = null
+        compose.waitForIdle()
+        val afterTop = compose.onNodeWithText("Settings header").fetchSemanticsNode().boundsInRoot.top
+        assertEquals(beforeTop, afterTop, "hiding nav bar must not shift content vertically")
+    }
 }

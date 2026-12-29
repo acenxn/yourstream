@@ -77,7 +77,7 @@ data class LayoutSettings(
     val showCast: Boolean = true,
     val navStyle: NavStyle = NavStyle.ADAPTIVE,
     /** Soft light around the floating navigation bar. */
-    val navGlow: Boolean = false,
+    val navGlow: Boolean = true,
 ) {
     /** Poster width relative to the phone default (120 dp), for every layout. */
     val posterScale: Float get() = posterWidth / 120f
@@ -90,11 +90,11 @@ data class LayoutSettings(
     }
 }
 
-/** Which rows Home shows (Settings → Layout). All on by default. */
+/** Which rows Home shows (Settings → Layout). */
 data class HomeRowsShown(
     val hero: Boolean = true,
     val continueWatching: Boolean = true,
-    val forYou: Boolean = true,
+    val forYou: Boolean = false,
     val recentlyAdded: Boolean = true,
     val series: Boolean = true,
     val catalogs: Boolean = true,
@@ -287,13 +287,17 @@ class AppPreferences @Inject constructor(@ApplicationContext context: Context) {
      * dialog (peers see the device's IP address).
      */
     private fun upgrade(p: android.content.SharedPreferences) {
-        if (p.getInt(KEY_FORMAT, 0) >= FORMAT) return
-        p.edit().putBoolean("torrents", false).putInt(KEY_FORMAT, FORMAT).commit()
+        val current = p.getInt(KEY_FORMAT, 0)
+        if (current >= FORMAT) return
+        val edit = p.edit()
+        if (current < 2) edit.putBoolean("torrents", false)
+        if (current < 3) edit.putBoolean("nav_glow", true)
+        edit.putInt(KEY_FORMAT, FORMAT).commit()
     }
 
     private companion object {
         const val KEY_FORMAT = "settings_format"
-        const val FORMAT = 2
+        const val FORMAT = 3
     }
 
     private fun load() = AppSettings(
@@ -339,12 +343,12 @@ class AppPreferences @Inject constructor(@ApplicationContext context: Context) {
             showCast = prefs.getBoolean("show_cast", true),
             // 0.11.4's "Floating" is now "Always expanded".
             navStyle = prefs.getString("nav_style", null).let { if (it == "FLOATING") NavStyle.EXPANDED else enumOr(it, NavStyle.ADAPTIVE) },
-            navGlow = prefs.getBoolean("nav_glow", false),
+            navGlow = prefs.getBoolean("nav_glow", true),
         ),
         homeRows = HomeRowsShown(
             hero = prefs.getBoolean("home_hero", true),
             continueWatching = prefs.getBoolean("home_continue", true),
-            forYou = prefs.getBoolean("home_for_you", true),
+            forYou = prefs.getBoolean("home_for_you", false),
             recentlyAdded = prefs.getBoolean("home_recent", true),
             series = prefs.getBoolean("home_series", true),
             catalogs = prefs.getBoolean("home_catalogs", true),

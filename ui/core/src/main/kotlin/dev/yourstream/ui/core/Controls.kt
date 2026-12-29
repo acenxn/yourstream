@@ -5,10 +5,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -17,6 +21,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,12 +50,49 @@ import androidx.compose.ui.unit.dp
 /** One option of a chip group. */
 data class ChipOption<T>(val value: T, val label: String)
 
+/** Shared chip shape matching Classic (Nuvio 10 dp rounded) and Manga (pill) styles. */
+@Composable
+fun styledFilterChipShape() = if (LocalMangaStyle.current) CircleShape else RoundedCornerShape(10.dp)
+
+/** Shared chip colors matching Classic and Manga styles. */
+@Composable
+fun styledFilterChipColors() = if (LocalMangaStyle.current) FilterChipDefaults.filterChipColors(
+    selectedContainerColor = MaterialTheme.colorScheme.onSurface,
+    selectedLabelColor = MaterialTheme.colorScheme.surface,
+    selectedLeadingIconColor = MaterialTheme.colorScheme.surface,
+    selectedTrailingIconColor = MaterialTheme.colorScheme.surface,
+    containerColor = Color.Transparent,
+    labelColor = MaterialTheme.colorScheme.onSurface,
+) else FilterChipDefaults.filterChipColors(
+    selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
+    selectedLabelColor = MaterialTheme.colorScheme.onSurface,
+    selectedLeadingIconColor = MaterialTheme.colorScheme.onSurface,
+    selectedTrailingIconColor = MaterialTheme.colorScheme.onSurface,
+    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+)
+
+/** Shared chip border matching Classic and Manga styles. */
+@Composable
+fun styledFilterChipBorder(selected: Boolean) = if (LocalMangaStyle.current) FilterChipDefaults.filterChipBorder(
+    enabled = true,
+    selected = selected,
+    borderColor = MaterialTheme.colorScheme.outlineVariant,
+    selectedBorderColor = MaterialTheme.colorScheme.onSurface,
+    borderWidth = 1.dp,
+) else FilterChipDefaults.filterChipBorder(
+    enabled = true,
+    selected = selected,
+    borderColor = MaterialTheme.colorScheme.outlineVariant,
+    selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+    borderWidth = 1.dp,
+)
+
 /** A single-choice row of filter chips. Scrolls when it does not fit. */
 @Composable
 fun <T> ChipRow(options: List<ChipOption<T>>, selected: T?, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
     val haptics = rememberHaptics()
-    val manga = LocalMangaStyle.current
-    val chipShape = if (manga) androidx.compose.foundation.shape.CircleShape else androidx.compose.foundation.shape.RoundedCornerShape(10.dp)
+    val chipShape = styledFilterChipShape()
     Row(
         modifier.horizontalScroll(rememberScrollState()).padding(horizontal = LocalDimens.current.gutter),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -61,32 +103,8 @@ fun <T> ChipRow(options: List<ChipOption<T>>, selected: T?, onSelect: (T) -> Uni
                 selected = selectedNow, onClick = { if (!selectedNow) haptics.perform(Haptic.SELECT); onSelect(o.value) }, label = { Text(o.label) },
                 leadingIcon = if (selectedNow) ({ Icon(Icons.Filled.Check, contentDescription = null) }) else null,
                 shape = chipShape,
-                colors = if (manga) androidx.compose.material3.FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.onSurface,
-                    selectedLabelColor = MaterialTheme.colorScheme.surface,
-                    selectedLeadingIconColor = MaterialTheme.colorScheme.surface,
-                    containerColor = Color.Transparent,
-                    labelColor = MaterialTheme.colorScheme.onSurface,
-                ) else androidx.compose.material3.FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
-                    selectedLabelColor = MaterialTheme.colorScheme.onSurface,
-                    selectedLeadingIconColor = MaterialTheme.colorScheme.onSurface,
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                ),
-                border = if (manga) androidx.compose.material3.FilterChipDefaults.filterChipBorder(
-                    enabled = true,
-                    selected = selectedNow,
-                    borderColor = MaterialTheme.colorScheme.outlineVariant,
-                    selectedBorderColor = MaterialTheme.colorScheme.onSurface,
-                    borderWidth = 1.dp,
-                ) else androidx.compose.material3.FilterChipDefaults.filterChipBorder(
-                    enabled = true,
-                    selected = selectedNow,
-                    borderColor = MaterialTheme.colorScheme.outlineVariant,
-                    selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
-                    borderWidth = 1.dp,
-                ),
+                colors = styledFilterChipColors(),
+                border = styledFilterChipBorder(selectedNow),
                 modifier = Modifier.focusHighlight(chipShape).testTag("chip:${o.label}"),
             )
         }
@@ -139,29 +157,14 @@ fun <T> MenuChip(
     modifier: Modifier = Modifier, highlighted: Boolean = false, tag: String = "menu:$label",
 ) {
     var open by remember { mutableStateOf(false) }
-    val manga = LocalMangaStyle.current
-    val chipShape = if (manga) androidx.compose.material3.FilterChipDefaults.shape else androidx.compose.foundation.shape.RoundedCornerShape(10.dp)
+    val chipShape = styledFilterChipShape()
     Box(modifier) {
         FilterChip(
             selected = highlighted, onClick = { open = true }, label = { Text(label, maxLines = 1) },
             trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null) },
             shape = chipShape,
-            colors = if (manga) androidx.compose.material3.FilterChipDefaults.filterChipColors()
-            else androidx.compose.material3.FilterChipDefaults.filterChipColors(
-                selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
-                selectedLabelColor = MaterialTheme.colorScheme.onSurface,
-                selectedTrailingIconColor = MaterialTheme.colorScheme.onSurface,
-                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            ),
-            border = if (manga) androidx.compose.material3.FilterChipDefaults.filterChipBorder(enabled = true, selected = highlighted)
-            else androidx.compose.material3.FilterChipDefaults.filterChipBorder(
-                enabled = true,
-                selected = highlighted,
-                borderColor = MaterialTheme.colorScheme.outlineVariant,
-                selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
-                borderWidth = 1.dp,
-            ),
+            colors = styledFilterChipColors(),
+            border = styledFilterChipBorder(highlighted),
             modifier = Modifier.focusHighlight(chipShape).testTag(tag),
         )
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -231,7 +234,9 @@ fun ScreenScaffold(
             },
             actions = { actions() },
             colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
-            modifier = Modifier.padding(horizontal = if (tv) LocalDimens.current.gutter - 16.dp else 0.dp),
+            windowInsets = WindowInsets(0),
+            modifier = Modifier
+                .then(if (tv) Modifier.padding(horizontal = LocalDimens.current.gutter - 16.dp) else Modifier.statusBarsPadding()),
         )
         if (manga) {
             androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))

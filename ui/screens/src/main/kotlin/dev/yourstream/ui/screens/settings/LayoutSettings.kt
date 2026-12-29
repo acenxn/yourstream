@@ -106,8 +106,6 @@ internal fun layoutEntries(): List<SettingEntry> = buildList {
         { it.layout.showCatalogType }) { s, v -> s.copy(layout = s.layout.copy(showCatalogType = v)) })
     add(homeToggle("hide-unreleased", R.string.layout_group_home_layout, R.string.layout_hide_unreleased, R.string.layout_hide_unreleased_detail, { Icons.Filled.Info },
         { it.layout.hideUnreleased }) { s, v -> s.copy(layout = s.layout.copy(hideUnreleased = v)) })
-    add(homeToggle("for-you", R.string.layout_group_rows, R.string.home_for_you, R.string.settings_home_row_detail, { Icons.Filled.Star },
-        { it.homeRows.forYou }) { s, v -> s.copy(homeRows = s.homeRows.copy(forYou = v)) })
     add(homeToggle("recent", R.string.layout_group_rows, R.string.home_recently_added, R.string.settings_home_row_detail, { Icons.Filled.List },
         { it.homeRows.recentlyAdded }) { s, v -> s.copy(homeRows = s.homeRows.copy(recentlyAdded = v)) })
     add(homeToggle("catalogs", R.string.layout_group_rows, R.string.settings_home_catalogs, R.string.settings_home_catalogs_detail, { AppIcons.Explore },

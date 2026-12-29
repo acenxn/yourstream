@@ -2,11 +2,15 @@ package dev.yourstream.ui.screens.home
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material.icons.Icons
@@ -90,6 +94,8 @@ private fun HomeContent(
     onChooseSources: () -> Unit,
 ) {
     val blocking = state.blocking
+    val statusTop = androidx.compose.foundation.layout.WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val manga = dev.yourstream.ui.core.LocalMangaStyle.current
     // Settings → Layout → Home rows.
     val shown = dev.yourstream.ui.screens.settings.LocalAppSettings.current.homeRows
     val layout = dev.yourstream.ui.screens.settings.LocalAppSettings.current.layout
@@ -111,7 +117,7 @@ private fun HomeContent(
         }
         val waiting = shown.catalogs && state.catalogsLoading
         if (catalogs.isEmpty() && !waiting) {
-            EmptyState(blocking, Modifier.testTag("home"), onAction = setupAction)
+            EmptyState(blocking, Modifier.statusBarsPadding().testTag("home"), onAction = setupAction)
             return
         }
         // Nothing of your own yet: the add-on catalogs are still there to browse, under a short
@@ -120,7 +126,7 @@ private fun HomeContent(
         val actions = tileActions({ onAction(HomeAction.Tile(it)) }, onOpen)
         LazyColumn(
             Modifier.fillMaxSize().testTag("home"),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 16.dp, bottom = 32.dp + dev.yourstream.ui.core.LocalBottomClearance.current),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(top = statusTop + 16.dp, bottom = 32.dp + dev.yourstream.ui.core.LocalBottomClearance.current),
             verticalArrangement = Arrangement.spacedBy(LocalDimens.current.rowGap),
         ) {
             item(key = "setup") { SetupPanel(blocking, setupAction) }
@@ -136,11 +142,12 @@ private fun HomeContent(
     val card = tileCard()
     val heroFocus = remember { FocusRequester() }
     val d = LocalDimens.current
+    val fullBleedHero = !manga && state.banner == null && shown.hero && (state.heroSlides.isNotEmpty() || state.heroLoading)
     LazyColumn(
         Modifier.fillMaxSize().testTag("home"),
-        // The hero carousel starts at the very top (full width, like Nuvio's).
+        // The Classic hero carousel starts at the very top (edge-to-edge behind the status bar, like Nuvio's).
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
-            top = if (shown.hero && (state.heroSlides.isNotEmpty() || state.heroLoading)) 0.dp else if (LocalWindowLayout.current.isTv) 32.dp else 16.dp,
+            top = if (fullBleedHero) 0.dp else statusTop + if (LocalWindowLayout.current.isTv) 32.dp else 16.dp,
             bottom = 32.dp + dev.yourstream.ui.core.LocalBottomClearance.current,
         ),
         verticalArrangement = Arrangement.spacedBy(d.rowGap),
@@ -158,13 +165,6 @@ private fun HomeContent(
             }
         }
         if (shown.continueWatching) continueWatching(state.continueWatching, card, actions, onOpen, onSeeAll, onAction, layout)
-        (state.forYou as? UiState.Content)?.value?.takeIf { shown.forYou }?.let { f ->
-            item(key = "for-you") {
-                Column(Modifier.testTag("for-you")) {
-                    MediaRow(stringResource(R.string.home_for_you), f.tiles, card, { onOpen(it.open) }, actions = actions)
-                }
-            }
-        }
         // Your newest Telegram files (the add-on rows below are catalogs; a title you also have on
         // Telegram carries a badge there). The Series row is gone (the user's decision, 0.12).
         if (shown.recentlyAdded) paged("recent", R.string.home_recently_added, rows.recentlyAdded, HomeSection.RECENTLY_ADDED, card, actions, onOpen, onSeeAll,

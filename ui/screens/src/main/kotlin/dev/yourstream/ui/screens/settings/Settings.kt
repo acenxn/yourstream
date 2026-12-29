@@ -3,6 +3,7 @@ package dev.yourstream.ui.screens.settings
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -285,7 +286,7 @@ private fun searchResults(query: String, host: SettingsHost): List<Pair<String, 
 @Composable
 private fun SettingsList(content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
     LazyColumn(
-        Modifier.testTag("settings").widthIn(max = 760.dp),
+        Modifier.widthIn(max = 760.dp).fillMaxSize().testTag("settings"),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(start = LocalDimens.current.gutter, end = LocalDimens.current.gutter, top = 8.dp,
             bottom = 8.dp + dev.yourstream.ui.core.LocalBottomClearance.current),
         verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),

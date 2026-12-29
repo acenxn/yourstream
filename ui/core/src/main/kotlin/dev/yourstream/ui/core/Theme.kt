@@ -69,7 +69,7 @@ data class Dimens(
 val LocalDimens = staticCompositionLocalOf { dimensFor(WindowLayout.COMPACT) }
 
 fun dimensFor(layout: WindowLayout): Dimens = when (layout) {
-    WindowLayout.COMPACT -> Dimens(16.dp, 116.dp, 248.dp, 280.dp, 20.dp, 12.dp, 1f)
+    WindowLayout.COMPACT -> Dimens(16.dp, 116.dp, 256.dp, 280.dp, 20.dp, 10.dp, 1f)
     WindowLayout.MEDIUM -> Dimens(24.dp, 140.dp, 300.dp, 340.dp, 24.dp, 14.dp, 1f)
     WindowLayout.EXPANDED -> Dimens(32.dp, 160.dp, 336.dp, 400.dp, 28.dp, 16.dp, 1.03f)
     WindowLayout.TV -> Dimens(48.dp, 168.dp, 320.dp, 360.dp, 28.dp, 20.dp, 1.08f)
@@ -84,7 +84,7 @@ fun typographyFor(layout: WindowLayout, manga: Boolean = false): Typography {
         displaySmall = base.displaySmall.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.8).sp),
         headlineMedium = base.headlineMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp),
         headlineSmall = base.headlineSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
-        titleLarge = base.titleLarge.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp),
+        titleLarge = base.titleLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp),
         titleMedium = base.titleMedium.copy(fontWeight = FontWeight.SemiBold),
         titleSmall = base.titleSmall.copy(fontWeight = FontWeight.SemiBold),
         labelSmall = base.labelSmall.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp),

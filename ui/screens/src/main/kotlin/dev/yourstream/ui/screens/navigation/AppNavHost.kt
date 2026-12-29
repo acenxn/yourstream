@@ -15,6 +15,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDestination
@@ -22,6 +23,7 @@ import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraphBuilder
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -68,7 +70,19 @@ private fun AnimatedContentTransitionScope<NavBackStackEntry>.axisOffset(full: I
 
 /** Every page draws its own opaque background, so pages never show through each other mid-transition. */
 private inline fun <reified T : Any> NavGraphBuilder.page(noinline content: @Composable (NavBackStackEntry) -> Unit) =
-    composable<T> { entry -> Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { content(entry) } }
+    composable<T> { entry ->
+        val topLevel = entry.destination.isTopLevel()
+        val fullScreen = entry.destination.isPlayer() || entry.destination.hasRoute(FirstRunRoute::class)
+        val mod = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+            .then(if (!topLevel && !fullScreen) Modifier.navigationBarsPadding() else Modifier)
+        if (!topLevel && !fullScreen) {
+            androidx.compose.runtime.CompositionLocalProvider(dev.yourstream.ui.core.LocalBottomClearance provides 0.dp) {
+                Box(mod) { content(entry) }
+            }
+        } else {
+            Box(mod) { content(entry) }
+        }
+    }
 
 /**
  * The whole graph. Each destination wires its screen's callbacks to the [AppNavigator].

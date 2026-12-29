@@ -155,9 +155,7 @@ fun AdaptiveShell(
                 // top bar of its own, and screens' top bars must not add it a second time. The
                 // navigation bar takes the system navigation bar's inset when it is shown.
                 androidx.compose.foundation.layout.Box(
-                    Modifier.weight(1f).fillMaxWidth()
-                        .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.statusBars)
-                        .let { if (showBar) it.consumeWindowInsets(androidx.compose.foundation.layout.WindowInsets.navigationBars) else it.navigationBarsPadding() },
+                    Modifier.weight(1f).fillMaxWidth(),
                 ) {
                     content(Modifier.fillMaxSize())
                     IndexingPill(indexing, onIndexing, Modifier.align(androidx.compose.ui.Alignment.BottomCenter).padding(bottom = 8.dp))
@@ -345,29 +343,34 @@ private fun FloatingShell(
     androidx.compose.runtime.LaunchedEffect(current) { compact = false }
     val connection = remember(adaptive) { AdaptiveBarScroll { compact = it }.takeIf { adaptive } ?: object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {} }
     val navInset = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val reduced = dev.yourstream.ui.core.LocalReducedMotion.current
     androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(androidx.compose.material3.MaterialTheme.colorScheme.background)) {
         androidx.compose.runtime.CompositionLocalProvider(
-            dev.yourstream.ui.core.LocalBottomClearance provides if (showBar) FloatingBarClearance + navInset else 0.dp,
+            dev.yourstream.ui.core.LocalBottomClearance provides (FloatingBarClearance + navInset),
         ) {
             androidx.compose.foundation.layout.Box(
                 Modifier.fillMaxSize()
-                    .then(if (showBar && !manga) Modifier.hazeSource(state = hazeState) else Modifier)
-                    .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.statusBars)
-                    .let { if (showBar) it.consumeWindowInsets(androidx.compose.foundation.layout.WindowInsets.navigationBars) else it.navigationBarsPadding() }
+                    .then(if (!manga) Modifier.hazeSource(state = hazeState) else Modifier)
                     .nestedScroll(connection),
             ) {
                 content(Modifier.fillMaxSize())
                 IndexingPill(indexing, onIndexing, Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
-                    .padding(bottom = 8.dp + if (showBar) FloatingBarClearance + navInset else 0.dp))
+                    .padding(bottom = 8.dp + if (showBar) FloatingBarClearance + navInset else navInset))
             }
         }
-        if (showBar) MainNavigationBar(
-            current,
-            onSelect,
-            Modifier.align(androidx.compose.ui.Alignment.BottomCenter),
-            compactHint = compact,
-            hazeState = if (manga) null else hazeState,
-        )
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showBar,
+            enter = if (reduced) androidx.compose.animation.EnterTransition.None else androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(160)),
+            exit = if (reduced) androidx.compose.animation.ExitTransition.None else androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)),
+            modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter),
+        ) {
+            MainNavigationBar(
+                current,
+                onSelect,
+                compactHint = compact,
+                hazeState = if (manga) null else hazeState,
+            )
+        }
     }
 }
 
@@ -387,6 +390,18 @@ internal class AdaptiveBarScroll(private val threshold: Float = 60f, private val
             travelled += dy
             if (travelled <= -threshold) { onCompact(true); travelled = 0f }
             else if (travelled >= threshold) { onCompact(false); travelled = 0f }
+        }
+        return androidx.compose.ui.geometry.Offset.Zero
+    }
+
+    override fun onPostScroll(
+        consumed: androidx.compose.ui.geometry.Offset,
+        available: androidx.compose.ui.geometry.Offset,
+        source: androidx.compose.ui.input.nestedscroll.NestedScrollSource,
+    ): androidx.compose.ui.geometry.Offset {
+        if (consumed.y == 0f && available.y > 0f) {
+            travelled = 0f
+            onCompact(false)
         }
         return androidx.compose.ui.geometry.Offset.Zero
     }

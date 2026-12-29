@@ -29,7 +29,7 @@ internal fun DrawScope.drawJellyGlow(frame: JellyFrame, color: Color) {
     )
 }
 
-internal fun DrawScope.jellyPillPath(frame: JellyFrame, count: Int, insetDp: Dp = 5.dp): Path {
+internal fun DrawScope.jellyPillPath(frame: JellyFrame, count: Int, insetDp: Dp = 4.dp): Path {
     val inset = insetDp.toPx()
     val tabWidth = (size.width - 2 * inset) / count
     val itemHeight = size.height - 2 * inset
@@ -55,7 +55,7 @@ internal fun DrawScope.drawJellyPill(
     count: Int,
     surfaceColor: Color,
     glowColor: Color,
-    insetDp: Dp = 5.dp,
+    insetDp: Dp = 4.dp,
     content: () -> Unit,
 ) {
     clipPath(jellyPillPath(frame, count, insetDp)) {

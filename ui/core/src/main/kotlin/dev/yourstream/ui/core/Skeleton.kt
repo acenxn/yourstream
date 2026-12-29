@@ -70,13 +70,37 @@ fun SkeletonRow(title: String? = null, style: CardStyle = CardStyle.POSTER, modi
 @Composable
 fun SkeletonGrid(style: CardStyle = CardStyle.POSTER, modifier: Modifier = Modifier) {
     val d = LocalDimens.current
+    val manga = LocalMangaStyle.current
     val label = stringResource(R.string.ui_loading)
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(if (style == CardStyle.WIDE) d.wideCardWidth else d.posterWidth),
-        modifier = modifier.fillMaxSize().testTag(StateTags.LOADING).semantics { contentDescription = label },
-        contentPadding = PaddingValues(d.gutter), horizontalArrangement = Arrangement.spacedBy(d.cardGap), verticalArrangement = Arrangement.spacedBy(d.rowGap),
-        userScrollEnabled = false,
-    ) { items(18) { SkeletonCard(style) } }
+    val contentPadding = PaddingValues(
+        start = d.gutter,
+        top = if (manga) d.gutter else 10.dp,
+        end = d.gutter,
+        bottom = d.gutter + LocalBottomClearance.current,
+    )
+    val hGap = if (manga) d.cardGap else 10.dp
+    val vGap = if (manga) d.rowGap else 16.dp
+    if (style == CardStyle.POSTER) {
+        androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxSize()) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(posterGridColumns(maxWidth)),
+                modifier = Modifier.fillMaxSize().testTag(StateTags.LOADING).semantics { contentDescription = label },
+                contentPadding = contentPadding,
+                horizontalArrangement = Arrangement.spacedBy(hGap),
+                verticalArrangement = Arrangement.spacedBy(vGap),
+                userScrollEnabled = false,
+            ) { items(18) { SkeletonCard(style) } }
+        }
+    } else {
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(d.wideCardWidth),
+            modifier = modifier.fillMaxSize().testTag(StateTags.LOADING).semantics { contentDescription = label },
+            contentPadding = contentPadding,
+            horizontalArrangement = Arrangement.spacedBy(d.cardGap),
+            verticalArrangement = Arrangement.spacedBy(d.rowGap),
+            userScrollEnabled = false,
+        ) { items(18) { SkeletonCard(style) } }
+    }
 }
 
 @Composable

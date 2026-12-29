@@ -98,7 +98,7 @@ fun HeroCarousel(
             if (manga) MangaSlide(slides[page], compact, onOpen, focusMod) else Slide(slides[page], compact, onOpen, focusMod)
         }
         if (manga) MangaDots(slides.size, pager.currentPage, Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp))
-        else Dots(slides.size, pager.currentPage, Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp))
+        else Dots(slides.size, pager.currentPage, Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp))
     }
 }
 
@@ -106,8 +106,13 @@ fun HeroCarousel(
 @Composable
 private fun heroHeight(): androidx.compose.ui.unit.Dp {
     val compact = LocalWindowLayout.current == WindowLayout.COMPACT
+    val manga = dev.yourstream.ui.core.LocalMangaStyle.current
     val screen = LocalConfiguration.current.screenHeightDp.dp
-    return if (compact) (screen * 0.66f).coerceIn(420.dp, 680.dp) else (screen * 0.6f).coerceIn(360.dp, 620.dp)
+    return when {
+        compact && manga -> (screen * 0.66f).coerceIn(420.dp, 680.dp)
+        compact -> (screen * 0.56f).coerceIn(380.dp, 540.dp)
+        else -> (screen * 0.6f).coerceIn(360.dp, 620.dp)
+    }
 }
 
 /** The carousel's space while its catalogs load: the page does not jump or swap heroes. */
@@ -134,6 +139,11 @@ private fun Slide(s: HeroSlide, compact: Boolean, onOpen: (OpenTarget) -> Unit, 
         val art = if (compact) s.textlessPosterUrl ?: (if (s.logoUrl != null) s.backdropUrl else null) ?: s.posterUrl ?: s.backdropUrl
         else s.backdropUrl ?: s.textlessPosterUrl ?: s.posterUrl
         Artwork(art, s.title, Modifier.fillMaxSize(), showInitials = false)
+        // Subtle top scrim so status bar icons remain legible over bright hero art.
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+            0f to Color.Black.copy(alpha = 0.36f),
+            0.16f to Color.Transparent,
+        )))
         // Fades into the page so the title reads on any artwork (Nuvio multi-stop scrim).
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
             0f to background.copy(alpha = 0.02f),
@@ -144,10 +154,10 @@ private fun Slide(s: HeroSlide, compact: Boolean, onOpen: (OpenTarget) -> Unit, 
         )))
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (s.logoUrl != null) {
-                Artwork(s.logoUrl, s.title, Modifier.fillMaxWidth(0.8f).height(120.dp).semantics { heading(); contentDescription = s.title }.testTag("hero-logo"),
+                Artwork(s.logoUrl, s.title, Modifier.fillMaxWidth(0.8f).height(104.dp).semantics { heading(); contentDescription = s.title }.testTag("hero-logo"),
                     contentScale = androidx.compose.ui.layout.ContentScale.Fit, showInitials = false, placeholder = false)
             } else {
                 Text(s.title, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onBackground,
@@ -177,7 +187,7 @@ private fun Slide(s: HeroSlide, compact: Boolean, onOpen: (OpenTarget) -> Unit, 
                     containerColor = MaterialTheme.colorScheme.onBackground,
                     contentColor = MaterialTheme.colorScheme.background,
                 ),
-                modifier = actionModifier.heightIn(min = 52.dp).width(220.dp).focusHighlight(CircleShape).testTag("hero-details"),
+                modifier = actionModifier.heightIn(min = 48.dp).width(208.dp).focusHighlight(CircleShape).testTag("hero-details"),
             ) { Text(stringResource(R.string.hero_view_details), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
         }
     }

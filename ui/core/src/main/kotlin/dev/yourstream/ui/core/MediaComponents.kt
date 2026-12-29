@@ -10,6 +10,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -26,6 +27,8 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
@@ -57,6 +60,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -65,6 +69,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.paging.LoadState
@@ -108,14 +113,27 @@ val LocalCardLook = staticCompositionLocalOf { CardLook() }
  */
 val LocalReserveCaption = staticCompositionLocalOf { false }
 
-/** The height of a poster's text block: a two-line title, a subtitle, and a caption when reserved. */
+/** NuvioMobile's responsive poster grid column count. */
+internal fun posterGridColumns(maxWidth: Dp): Int = when {
+    maxWidth >= 1400.dp -> 7
+    maxWidth >= 1200.dp -> 6
+    maxWidth >= 1000.dp -> 5
+    maxWidth >= 840.dp -> 4
+    maxWidth >= 320.dp -> 3
+    else -> 2
+}
+
+/** The height of a poster's text block: 1 line in Classic (Nuvio) or 2 lines in Manga, plus subtitle and optional caption. */
 @Composable
 private fun posterTextHeight(caption: Boolean): Dp {
+    val manga = LocalMangaStyle.current
     val t = MaterialTheme.typography
     fun lh(style: androidx.compose.ui.text.TextStyle) =
         if (style.lineHeight != androidx.compose.ui.unit.TextUnit.Unspecified) style.lineHeight else style.fontSize * 1.35f
     return with(androidx.compose.ui.platform.LocalDensity.current) {
-        8.dp + lh(t.titleSmall).toDp() * 2 + lh(t.bodySmall).toDp() + (if (caption) lh(t.labelSmall).toDp() else 0.dp) + 2.dp
+        val topPad = if (manga) 8.dp else 6.dp
+        val titleLines = if (manga) 2 else 1
+        topPad + lh(t.titleSmall).toDp() * titleLines + lh(t.bodySmall).toDp() + (if (caption) lh(t.labelSmall).toDp() else 0.dp) + 2.dp
     }
 }
 
@@ -203,6 +221,7 @@ fun Modifier.nuvioCardDepth(shape: androidx.compose.ui.graphics.Shape): Modifier
 /** A 2:3 poster card: artwork, badges, progress, title and subtitle below. */
 @Composable
 fun PosterCard(model: MediaCardModel, onClick: () -> Unit, modifier: Modifier = Modifier, actions: List<CardAction> = emptyList()) {
+    val manga = LocalMangaStyle.current
     CardFrame(model, onClick, actions, modifier) {
         Column {
             val shape = cardShape()
@@ -213,8 +232,11 @@ fun PosterCard(model: MediaCardModel, onClick: () -> Unit, modifier: Modifier = 
             // Hidden labels: the title stays in the card's accessibility description. The text
             // block has one fixed height (see LocalReserveCaption): rows do not jump while scrolling.
             val reserve = LocalReserveCaption.current
-            if (!LocalCardLook.current.hideLabels) Column(Modifier.height(posterTextHeight(reserve || (model.caption != null && model.caption != model.badge))).padding(top = 8.dp, start = 2.dp, end = 2.dp)) {
-                Text(model.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (!LocalCardLook.current.hideLabels) Column(
+                Modifier.height(posterTextHeight(reserve || (model.caption != null && model.caption != model.badge)))
+                    .padding(top = if (manga) 8.dp else 6.dp, start = 2.dp, end = 2.dp),
+            ) {
+                Text(model.title, style = MaterialTheme.typography.titleSmall, maxLines = if (manga) 2 else 1, overflow = TextOverflow.Ellipsis)
                 model.subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 // Why it is here ("Tamil · action · ★ 7.6", "Next episode"), when the screen gives a reason.
                 model.caption?.takeIf { it != model.badge }?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
@@ -232,19 +254,47 @@ fun WideCard(model: MediaCardModel, onClick: () -> Unit, modifier: Modifier = Mo
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).inkPanel(shape, border = 1.25.dp).nuvioCardDepth(shape).clip(shape)) {
             Artwork(model.posterUrl, model.title, Modifier.fillMaxSize(), showInitials = false)
             Box(Modifier.fillMaxSize().background(BottomScrim))
-            Column(Modifier.align(Alignment.BottomStart).padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = if (manga || model.progress == null) 12.dp else 18.dp)) {
-                Text(model.title, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                listOfNotNull(model.subtitle, model.caption).joinToString(" · ").ifEmpty { null }?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (manga) {
+                Column(Modifier.align(Alignment.BottomStart).padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 12.dp)) {
+                    Text(model.title, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    listOfNotNull(model.subtitle, model.caption).joinToString(" · ").ifEmpty { null }?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
-            }
-            model.badge?.let { Badge(it, Modifier.align(Alignment.TopStart).padding(8.dp)) }
-            model.progress?.let { p ->
-                ProgressLine(
-                    p,
-                    Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                        .then(if (manga) Modifier else Modifier.padding(horizontal = 10.dp, vertical = 8.dp)),
-                )
+                model.badge?.let { Badge(it, Modifier.align(Alignment.TopStart).padding(8.dp)) }
+                model.progress?.let { p ->
+                    ProgressLine(p, Modifier.align(Alignment.BottomCenter).fillMaxWidth())
+                }
+            } else {
+                Column(Modifier.align(Alignment.BottomStart).padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = if (model.progress == null) 10.dp else 16.dp)) {
+                    Text(model.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    model.subtitle?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.78f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                model.badge?.let { Badge(it, Modifier.align(Alignment.TopStart).padding(8.dp)) }
+                model.caption?.let {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = Color.Black.copy(alpha = 0.72f),
+                        modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                    ) {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+                model.progress?.let { p ->
+                    ProgressLine(
+                        p,
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
+                        color = Color.White,
+                    )
+                }
             }
         }
     }
@@ -313,11 +363,19 @@ fun <T> MediaRow(
     tag: String? = null,
 ) {
     val d = LocalDimens.current
+    val manga = LocalMangaStyle.current
     val reserve = items.any { card(it).let { m -> m.caption != null && m.caption != m.badge } }
-    Column(modifier.fillMaxWidth().testTag("row:$title")) {
+    Column(
+        modifier.fillMaxWidth().testTag("row:$title"),
+        verticalArrangement = Arrangement.spacedBy(if (manga) 0.dp else 10.dp),
+    ) {
         SectionHeader(title, onSeeAll, tag = tag)
         CompositionLocalProvider(LocalReserveCaption provides reserve) {
-            LazyRow(Modifier.focusRestorer(), contentPadding = PaddingValues(horizontal = d.gutter, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(d.cardGap)) {
+            LazyRow(
+                Modifier.focusRestorer(),
+                contentPadding = if (manga) PaddingValues(horizontal = d.gutter, vertical = 8.dp) else PaddingValues(horizontal = d.gutter),
+                horizontalArrangement = Arrangement.spacedBy(d.cardGap),
+            ) {
                 items(items, key = { card(it).key }) { item -> MediaCard(card(item), { onClick(item) }, Modifier.width(cardWidth(style)), style, actions(item)) }
             }
         }
@@ -344,11 +402,19 @@ fun <T : Any> PagedMediaRow(
         return // empty or failed: the row is simply absent (the screen shows its own state)
     }
     val d = LocalDimens.current
+    val manga = LocalMangaStyle.current
     val reserve = items.itemSnapshotList.items.any { card(it).let { m -> m.caption != null && m.caption != m.badge } }
-    Column(modifier.fillMaxWidth().testTag("row:$title")) {
+    Column(
+        modifier.fillMaxWidth().testTag("row:$title"),
+        verticalArrangement = Arrangement.spacedBy(if (manga) 0.dp else 10.dp),
+    ) {
         SectionHeader(title, onSeeAll, tag = tag)
         CompositionLocalProvider(LocalReserveCaption provides reserve) {
-            LazyRow(Modifier.focusRestorer(), contentPadding = PaddingValues(horizontal = d.gutter, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(d.cardGap)) {
+            LazyRow(
+                Modifier.focusRestorer(),
+                contentPadding = if (manga) PaddingValues(horizontal = d.gutter, vertical = 8.dp) else PaddingValues(horizontal = d.gutter),
+                horizontalArrangement = Arrangement.spacedBy(d.cardGap),
+            ) {
                 items(items.itemCount, key = items.itemKey { card(it).key }) { i ->
                     items[i]?.let { item -> MediaCard(card(item), { onClick(item) }, Modifier.width(cardWidth(style)), style, actions(item)) }
                 }
@@ -357,7 +423,7 @@ fun <T : Any> PagedMediaRow(
     }
 }
 
-/** An adaptive grid from a plain list. */
+/** An adaptive grid from a plain list (3 columns on phones for posters, matching NuvioMobile). */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun <T> MediaGrid(
@@ -370,13 +436,39 @@ fun <T> MediaGrid(
     header: (@Composable () -> Unit)? = null,
 ) {
     val d = LocalDimens.current
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(cardWidth(style)), modifier = modifier.testTag("grid").focusRestorer(),
-        contentPadding = PaddingValues(start = d.gutter, top = d.gutter, end = d.gutter, bottom = d.gutter + LocalBottomClearance.current),
-        horizontalArrangement = Arrangement.spacedBy(d.cardGap), verticalArrangement = Arrangement.spacedBy(d.rowGap),
-    ) {
-        header?.let { h -> item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { h() } }
-        items(items, key = { card(it).key }) { item -> MediaCard(card(item), { onClick(item) }, style = style, actions = actions(item)) }
+    val manga = LocalMangaStyle.current
+    val contentPadding = PaddingValues(
+        start = d.gutter,
+        top = if (manga) d.gutter else 10.dp,
+        end = d.gutter,
+        bottom = d.gutter + LocalBottomClearance.current,
+    )
+    val hGap = if (manga || style != CardStyle.POSTER) d.cardGap else 10.dp
+    val vGap = if (manga || style != CardStyle.POSTER) d.rowGap else 16.dp
+    if (style == CardStyle.POSTER) {
+        BoxWithConstraints(modifier.fillMaxSize()) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(posterGridColumns(maxWidth)),
+                modifier = Modifier.fillMaxSize().testTag("grid").focusRestorer(),
+                contentPadding = contentPadding,
+                horizontalArrangement = Arrangement.spacedBy(hGap),
+                verticalArrangement = Arrangement.spacedBy(vGap),
+            ) {
+                header?.let { h -> item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { h() } }
+                items(items, key = { card(it).key }) { item -> MediaCard(card(item), { onClick(item) }, style = style, actions = actions(item)) }
+            }
+        }
+    } else {
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(cardWidth(style)),
+            modifier = modifier.fillMaxSize().testTag("grid").focusRestorer(),
+            contentPadding = contentPadding,
+            horizontalArrangement = Arrangement.spacedBy(hGap),
+            verticalArrangement = Arrangement.spacedBy(vGap),
+        ) {
+            header?.let { h -> item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { h() } }
+            items(items, key = { card(it).key }) { item -> MediaCard(card(item), { onClick(item) }, style = style, actions = actions(item)) }
+        }
     }
 }
 
@@ -393,16 +485,45 @@ fun <T : Any> PagedMediaGrid(
     header: (@Composable () -> Unit)? = null,
 ) {
     val d = LocalDimens.current
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(cardWidth(style)), modifier = modifier.testTag("grid").focusRestorer(),
-        contentPadding = PaddingValues(start = d.gutter, top = d.gutter, end = d.gutter, bottom = d.gutter + LocalBottomClearance.current),
-        horizontalArrangement = Arrangement.spacedBy(d.cardGap), verticalArrangement = Arrangement.spacedBy(d.rowGap),
-    ) {
-        header?.let { h -> item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { h() } }
-        items(items.itemCount, key = items.itemKey { card(it).key }) { i ->
-            items[i]?.let { item -> MediaCard(card(item), { onClick(item) }, style = style, actions = actions(item)) } ?: SkeletonCard(style)
+    val manga = LocalMangaStyle.current
+    val contentPadding = PaddingValues(
+        start = d.gutter,
+        top = if (manga) d.gutter else 10.dp,
+        end = d.gutter,
+        bottom = d.gutter + LocalBottomClearance.current,
+    )
+    val hGap = if (manga || style != CardStyle.POSTER) d.cardGap else 10.dp
+    val vGap = if (manga || style != CardStyle.POSTER) d.rowGap else 16.dp
+    if (style == CardStyle.POSTER) {
+        BoxWithConstraints(modifier.fillMaxSize()) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(posterGridColumns(maxWidth)),
+                modifier = Modifier.fillMaxSize().testTag("grid").focusRestorer(),
+                contentPadding = contentPadding,
+                horizontalArrangement = Arrangement.spacedBy(hGap),
+                verticalArrangement = Arrangement.spacedBy(vGap),
+            ) {
+                header?.let { h -> item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { h() } }
+                items(items.itemCount, key = items.itemKey { card(it).key }) { i ->
+                    items[i]?.let { item -> MediaCard(card(item), { onClick(item) }, style = style, actions = actions(item)) } ?: SkeletonCard(style)
+                }
+                if (items.loadState.append is LoadState.Loading) items(4) { SkeletonCard(style) }
+            }
         }
-        if (items.loadState.append is LoadState.Loading) items(4) { SkeletonCard(style) }
+    } else {
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(cardWidth(style)),
+            modifier = modifier.fillMaxSize().testTag("grid").focusRestorer(),
+            contentPadding = contentPadding,
+            horizontalArrangement = Arrangement.spacedBy(hGap),
+            verticalArrangement = Arrangement.spacedBy(vGap),
+        ) {
+            header?.let { h -> item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { h() } }
+            items(items.itemCount, key = items.itemKey { card(it).key }) { i ->
+                items[i]?.let { item -> MediaCard(card(item), { onClick(item) }, style = style, actions = actions(item)) } ?: SkeletonCard(style)
+            }
+            if (items.loadState.append is LoadState.Loading) items(4) { SkeletonCard(style) }
+        }
     }
 }
 
@@ -445,7 +566,8 @@ fun SectionHeader(title: String, onSeeAll: (() -> Unit)? = null, count: String? 
     val manga = LocalMangaStyle.current
     Column(Modifier.fillMaxWidth()) {
         Row(
-            Modifier.fillMaxWidth().padding(start = LocalDimens.current.gutter, end = LocalDimens.current.gutter - 8.dp, top = 8.dp),
+            if (manga) Modifier.fillMaxWidth().padding(start = LocalDimens.current.gutter, end = LocalDimens.current.gutter - 8.dp, top = 8.dp)
+            else Modifier.fillMaxWidth().padding(horizontal = LocalDimens.current.gutter).heightIn(min = 32.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -456,19 +578,28 @@ fun SectionHeader(title: String, onSeeAll: (() -> Unit)? = null, count: String? 
                     if (manga) {
                         Row(
                             Modifier
-                                .background(Color.Transparent, androidx.compose.foundation.shape.RoundedCornerShape(4.dp))
-                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, androidx.compose.foundation.shape.RoundedCornerShape(4.dp))
+                                .background(Color.Transparent, RoundedCornerShape(4.dp))
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp))
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                                 .testTag("row-tag"),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
-                            Box(Modifier.size(5.dp).background(MaterialTheme.colorScheme.tertiary, androidx.compose.foundation.shape.CircleShape))
+                            Box(Modifier.size(5.dp).background(MaterialTheme.colorScheme.tertiary, CircleShape))
                             Text(it.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     } else {
-                        Text(it.uppercase(), style = MaterialTheme.typography.labelSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = Color.White,
-                            modifier = Modifier.background(TelegramBlue, MaterialTheme.shapes.extraSmall).padding(horizontal = 6.dp, vertical = 2.dp).testTag("row-tag"))
+                        Text(
+                            it.uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TelegramBlue,
+                            modifier = Modifier
+                                .background(TelegramBlue.copy(alpha = 0.14f), CircleShape)
+                                .border(0.5.dp, TelegramBlue.copy(alpha = 0.35f), CircleShape)
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                .testTag("row-tag"),
+                        )
                     }
                 }
             }
@@ -477,35 +608,29 @@ fun SectionHeader(title: String, onSeeAll: (() -> Unit)? = null, count: String? 
                 if (manga) {
                     TextButton(onClick = it, modifier = Modifier.focusHighlight()) { Text(stringResource(R.string.ui_see_all)) }
                 } else {
+                    val seeAll = stringResource(R.string.ui_see_all)
                     Box(
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .focusHighlight(androidx.compose.foundation.shape.CircleShape)
-                            .combinedClickableCompat(it)
-                            .padding(horizontal = 4.dp),
+                        Modifier.layout { measurable, constraints ->
+                            val p = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                            val visual = 32.dp.roundToPx()
+                            layout(visual, visual) {
+                                p.placeRelative((visual - p.width) / 2, (visual - p.height) / 2)
+                            }
+                        },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Surface(
-                            shape = androidx.compose.foundation.shape.CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            border = androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.height(32.dp),
-                        ) {
-                            Row(
-                                Modifier.padding(start = 12.dp, end = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        IconButton(onClick = it, modifier = Modifier.focusHighlight(CircleShape)) {
+                            Box(
+                                Modifier.size(32.dp)
+                                    .background(MaterialTheme.colorScheme.surfaceContainer, CircleShape)
+                                    .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Text(
-                                    stringResource(R.string.ui_see_all),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
                                 Icon(
                                     Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                    contentDescription = null,
+                                    contentDescription = seeAll,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp),
+                                    modifier = Modifier.size(18.dp),
                                 )
                             }
                         }

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,19 +37,17 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -75,10 +74,9 @@ import dev.yourstream.ui.screens.navigation.jelly.drawJellyPill
 import dev.yourstream.ui.screens.navigation.jelly.jellyPillPath
 import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.roundToInt
 
 /** Height of the floating bar with its margins, for content that scrolls under it. */
-val FloatingBarClearance: Dp = 64.dp + 24.dp
+val FloatingBarClearance: Dp = 64.dp + 16.dp
 
 /**
  * NuvioMobile's floating liquid-glass navigation bar with spring-driven jelly capsule physics:
@@ -145,7 +143,7 @@ fun FloatingNavigationBar(
     Box(
         modifier.fillMaxWidth()
             .windowInsetsPadding(NavigationBarDefaults.windowInsets)
-            .padding(horizontal = lerp(58.dp, 28.dp, f), vertical = 12.dp)
+            .padding(start = lerp(58.dp, 28.dp, f), end = lerp(58.dp, 28.dp, f), top = 8.dp, bottom = 8.dp)
             .testTag("nav:bar"),
         contentAlignment = Alignment.Center,
     ) {
@@ -154,7 +152,6 @@ fun FloatingNavigationBar(
                 .widthIn(max = 400.dp)
                 .fillMaxWidth()
                 .height(lerp(COMPACT_HEIGHT, 64.dp, f))
-                .then(if (glow) Modifier.testTag("nav:glow") else Modifier)
                 .onSizeChanged {
                     motion.resize(it.width / density.density, it.height / density.density, MAIN_TABS.size)
                 }
@@ -172,7 +169,7 @@ fun FloatingNavigationBar(
                 }
                 .testTag(if (compact) "nav:compact" else "nav:expanded"),
         ) {
-            val tabWidth = (maxWidth - 10.dp) / MAIN_TABS.size
+            val tabWidth = (maxWidth - BAR_INSET * 2) / MAIN_TABS.size
             // Outer press scale layer.
             Box(
                 Modifier.matchParentSize()
@@ -200,15 +197,10 @@ fun FloatingNavigationBar(
                         Modifier.matchParentSize()
                             .graphicsLayer { translationX = motion.frame.panelOffset * density.density },
                     ) {
-                        // Layer 1: Glass backdrop + optional drop/glow shadow + finger radial glow.
+                        // Layer 1: Glass backdrop + finger radial glow (no opaque drop shadow behind glass).
                         Box(
                             Modifier.matchParentSize()
-                                .shadow(
-                                    elevation = lerp(10.dp, 24.dp, glowStrength),
-                                    shape = shape,
-                                    ambientColor = lerp(Color.Black, Color.White.copy(alpha = 0.5f), glowStrength),
-                                    spotColor = lerp(Color.Black, Color.White.copy(alpha = 0.5f), glowStrength),
-                                )
+                                .then(if (glow) Modifier.testTag("nav:glow") else Modifier)
                                 .clip(shape)
                                 .drawWithContent {
                                     drawContent()
@@ -261,8 +253,8 @@ fun FloatingNavigationBar(
                             }
                         }
 
-                        // Layer 4: Interactive & accessible tab hit targets.
-                        Row(Modifier.matchParentSize().padding(BAR_INSET).selectableGroup()) {
+                        // Layer 4: Interactive & accessible full-height tab hit targets (>= 48 dp even when compact).
+                        Row(Modifier.matchParentSize().padding(horizontal = BAR_INSET).selectableGroup()) {
                             MAIN_TABS.forEachIndexed { i, t ->
                                 val visualIdx = visualNavIndex(i, MAIN_TABS.size, isRtl)
                                 val name = stringResource(t.label)
@@ -318,21 +310,37 @@ private fun JellyTabVisualRow(
                 contentAlignment = Alignment.Center,
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    Icon(t.icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(lerp(26.dp, 24.dp, label)))
+                    Icon(
+                        t.icon,
+                        contentDescription = null,
+                        tint = contentColor,
+                        modifier = Modifier
+                            .size(24.dp)
+                            .graphicsLayer { translationY = 2.dp.toPx() * label },
+                    )
                     if (label > 0f) {
-                        Text(
-                            text = name,
-                            color = contentColor,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        Box(
                             modifier = Modifier
-                                .padding(top = (2 * label).dp)
-                                .foldHeight(label)
-                                .graphicsLayer { alpha = label }
-                                .then(if (showsName && !active) Modifier else Modifier.clearAndSetSemantics { }),
-                        )
+                                .height(16.dp * label)
+                                .clipToBounds()
+                                .graphicsLayer { alpha = label },
+                            contentAlignment = Alignment.TopCenter,
+                        ) {
+                            Text(
+                                text = name,
+                                color = contentColor,
+                                fontSize = 11.sp,
+                                lineHeight = 14.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                modifier = Modifier
+                                    .wrapContentHeight(Alignment.Top, unbounded = true)
+                                    .padding(top = 2.dp)
+                                    .then(if (showsName && !active) Modifier else Modifier.clearAndSetSemantics { }),
+                            )
+                        }
                     }
                 }
             }
@@ -395,16 +403,9 @@ private suspend fun PointerInputScope.detectJellyTabGestures(
     }
 }
 
-/** Lays the content out at [fraction] of its height (the name's line folds away with the label). */
-private fun Modifier.foldHeight(fraction: Float) = layout { measurable, constraints ->
-    val p = measurable.measure(constraints)
-    val h = (p.height * fraction).roundToInt()
-    layout(p.width, h) { p.place(0, h - p.height) }
-}
-
-private val BAR_INSET = 5.dp
+private val BAR_INSET = 4.dp
 private val NuvioEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 private const val LABEL_MS = 300
 private const val GLOW_MS = 420
-/** 48 dp tabs plus the 5 dp inner margin: the touch-target minimum holds while compact too. */
-private val COMPACT_HEIGHT = 58.dp
+/** Nuvio's compact floating bar height (48 dp); Layer 4 tabs span the full bar height. */
+private val COMPACT_HEIGHT = 48.dp
