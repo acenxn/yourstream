@@ -138,4 +138,49 @@ class TitleDetailsPageTest {
         compose.onNodeWithTag("title-genres").assertTextContains("Drama • Comedy • Action")
         compose.onNodeWithTag("title-backdrop").assertDoesNotExist() // this sample has no backdrop
     }
+
+    @Test
+    fun titleDetailsPageRendersInMinimalMangaLightAndDark() {
+        var dark by mutableStateOf(false)
+        val state = CatalogTitleUiState(
+            "Baththa", 2026, null,
+            meta = CatalogMetadata(ref, "Baththa", 2026, rating = 8.5),
+            loadingMeta = false, details = details, ratingIsImdb = true,
+            libraryItemId = 7, inLibrary = false,
+        )
+        compose.setContent {
+            YourStreamTheme(WindowLayout.COMPACT, darkTheme = dark, manga = true) {
+                CatalogTitleScreen(state, {}, {}, {}, onStream = {})
+            }
+        }
+        compose.onNodeWithText("8.5", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("7.9", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("IMDb", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("TMDB", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("title-play").assertExists()
+        compose.onNodeWithTag("title-library").assertExists()
+        compose.onNodeWithTag("catalog-title").performScrollToNode(hasTestTag("title-overview"))
+        dark = true
+        compose.waitForIdle()
+        compose.onNodeWithTag("title-overview").assertExists()
+    }
+
+    @Test
+    fun searchScreenRendersInMinimalMangaLightAndDark() {
+        var dark by mutableStateOf(false)
+        val state = dev.yourstream.ui.screens.search.SearchUiState(
+            discover = dev.yourstream.ui.screens.search.DiscoverUiState(loadingCatalogs = false),
+        )
+        compose.setContent {
+            YourStreamTheme(WindowLayout.COMPACT, darkTheme = dark, manga = true) {
+                dev.yourstream.ui.screens.search.SearchScreen(state, {}, {})
+            }
+        }
+        compose.onNodeWithTag("search-field").assertExists()
+        compose.onNodeWithTag("discover-empty").assertExists()
+        dark = true
+        compose.waitForIdle()
+        compose.onNodeWithTag("search-field").assertExists()
+        compose.onNodeWithTag("discover-empty").assertExists()
+    }
 }

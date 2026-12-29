@@ -69,7 +69,7 @@ fun IndexingPill(status: IndexingStatus, onClick: () -> Unit, modifier: Modifier
         }
         val number = remember { NumberFormat.getIntegerInstance() }
         val surfaceModifier = Modifier.padding(horizontal = 16.dp).widthIn(max = 520.dp).fillMaxWidth()
-            .let { if (manga) it.padding(end = 3.dp, bottom = 3.dp).inkPanel(shape, shadow = 3.dp, border = 2.dp) else it }
+            .let { if (manga) it.inkPanel(shape, shadow = 0.dp, border = 1.5.dp) else it }
             .clip(shape).clickable(onClick = onClick).testTag("indexing-pill")
         Surface(shape = shape, color = if (manga) colors.surfaceContainer else colors.inverseSurface,
             contentColor = if (manga) colors.onSurface else colors.inverseOnSurface, shadowElevation = if (manga) 0.dp else 6.dp, modifier = surfaceModifier) {
@@ -78,8 +78,7 @@ fun IndexingPill(status: IndexingStatus, onClick: () -> Unit, modifier: Modifier
                     Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = angle?.value ?: 0f })
                     Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                         val title = pluralStringResource(R.plurals.indexing_pill_found, status.found, number.format(status.found))
-                        if (manga) Text(title.uppercase(), fontFamily = Manga.Lettering, fontSize = 15.sp, letterSpacing = 0.8.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        else Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(indexingDetail(status), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.testTag("indexing-detail"))
                     }

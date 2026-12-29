@@ -296,6 +296,8 @@ private fun SettingsList(content: androidx.compose.foundation.lazy.LazyListScope
 @Composable
 private fun SearchField(query: String, onChange: (String) -> Unit) {
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val manga = dev.yourstream.ui.core.LocalMangaStyle.current
+    val shape = if (manga) MaterialTheme.shapes.extraLarge else androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
     androidx.compose.material3.OutlinedTextField(
         value = query, onValueChange = onChange,
         placeholder = { Text(stringResource(R.string.settings_search_hint)) },
@@ -306,10 +308,17 @@ private fun SearchField(query: String, onChange: (String) -> Unit) {
             }
         },
         singleLine = true,
-        shape = MaterialTheme.shapes.extraLarge,
+        shape = shape,
+        colors = if (manga) androidx.compose.material3.OutlinedTextFieldDefaults.colors()
+        else androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+            focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+        ),
         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
         keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { keyboard?.hide() }),
-        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).focusHighlight(MaterialTheme.shapes.extraLarge).testTag("settings-search"),
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).focusHighlight(shape).testTag("settings-search"),
     )
 }
 
@@ -353,9 +362,12 @@ private fun SettingsDialogs(dialog: SettingsDialog, host: SettingsHost, onClose:
 /** The Telegram account as a profile card (avatar with initials, name, state). */
 @Composable
 private fun Profile(state: SettingsUiState, onAccount: () -> Unit) {
+    val manga = dev.yourstream.ui.core.LocalMangaStyle.current
+    val shape = if (manga) MaterialTheme.shapes.large else MaterialTheme.shapes.extraLarge
     androidx.compose.material3.Surface(
-        onClick = onAccount, shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).inkPanel(MaterialTheme.shapes.large).focusHighlight(MaterialTheme.shapes.large).testTag("profile"),
+        onClick = onAccount, shape = shape, color = MaterialTheme.colorScheme.surfaceContainer,
+        border = if (manga) null else androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).inkPanel(shape).focusHighlight(shape).testTag("profile"),
     ) {
         androidx.compose.foundation.layout.Row(Modifier.padding(16.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             androidx.compose.material3.Surface(shape = androidx.compose.foundation.shape.CircleShape, color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(52.dp)) {
@@ -380,8 +392,13 @@ private fun Profile(state: SettingsUiState, onAccount: () -> Unit) {
 /** A rounded group of rows, like the cards in Stremio's and Nuvio's settings. */
 @Composable
 internal fun SettingsCard(content: @Composable () -> Unit) {
-    androidx.compose.material3.Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth().padding(end = 4.dp, bottom = 4.dp).inkPanel(MaterialTheme.shapes.large)) {
+    val manga = dev.yourstream.ui.core.LocalMangaStyle.current
+    val shape = if (manga) MaterialTheme.shapes.large else MaterialTheme.shapes.extraLarge
+    androidx.compose.material3.Surface(
+        shape = shape, color = MaterialTheme.colorScheme.surfaceContainer,
+        border = if (manga) null else androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        modifier = Modifier.fillMaxWidth().inkPanel(shape),
+    ) {
         androidx.compose.foundation.layout.Column(Modifier.padding(vertical = 4.dp)) { content() }
     }
 }
@@ -441,13 +458,36 @@ private fun <T> Choose(title: String, options: List<Pair<T, String>>, selected: 
 @Composable
 internal fun SettingsGroup(title: String) {
     if (dev.yourstream.ui.core.LocalMangaStyle.current) {
-        // Manga: chapter-style headings in comic lettering with an ink rule.
-        Text(title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 2.dp).padding(bottom = 4.dp)
-                .inkUnderline(MaterialTheme.colorScheme.onSurface).semantics { heading() })
+        androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 4.dp)) {
+            androidx.compose.foundation.layout.Row(
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(start = 4.dp),
+            ) {
+                dev.yourstream.ui.core.MangaAccentDot()
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.semantics { heading() },
+                )
+            }
+            androidx.compose.material3.HorizontalDivider(
+                Modifier.padding(top = 4.dp),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+            )
+        }
     } else {
-        Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 2.dp).semantics { heading() })
+        Text(
+            title,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                letterSpacing = androidx.compose.ui.unit.TextUnit(0.8f, androidx.compose.ui.unit.TextUnitType.Sp),
+            ),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 2.dp).semantics { heading() },
+        )
     }
 }
 

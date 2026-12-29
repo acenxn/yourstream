@@ -41,6 +41,7 @@ import dev.yourstream.ui.core.ScreenScaffold
 import dev.yourstream.ui.core.SectionHeader
 import dev.yourstream.ui.core.StateContent
 import dev.yourstream.ui.core.focusHighlight
+import dev.yourstream.ui.core.inkPanel
 import dev.yourstream.ui.screens.R
 import dev.yourstream.ui.screens.navigation.OpenTarget
 import dev.yourstream.ui.screens.timeLabel
@@ -72,11 +73,17 @@ fun DetailsScreen(state: DetailsUiState, onAction: (DetailsAction) -> Unit, onOp
     ScreenScaffold("", onBack = onBack) {
         StateContent(state.content, Modifier.fillMaxSize(), onRetry = { onAction(DetailsAction.Retry) }) { c ->
             val gutter = LocalWindowLayout.current.gutter
+            val manga = dev.yourstream.ui.core.LocalMangaStyle.current
             val primaryFocus = remember { FocusRequester() }
             LazyColumn(Modifier.fillMaxSize().testTag("details")) {
                 item {
                     Row(Modifier.padding(horizontal = gutter, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                        Artwork(c.posterUrl, c.title, Modifier.width(LocalDimens.current.posterWidth).aspectRatio(2f / 3f).clip(MaterialTheme.shapes.medium))
+                        Artwork(
+                            c.posterUrl, c.title,
+                            Modifier.width(LocalDimens.current.posterWidth).aspectRatio(2f / 3f)
+                                .then(if (manga) Modifier.inkPanel(MaterialTheme.shapes.medium, border = 1.5.dp) else Modifier)
+                                .clip(MaterialTheme.shapes.medium),
+                        )
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(c.title, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.semantics { heading() })
                             Text(listOfNotNull(c.year?.toString(), c.languages.joinToString(", ").ifEmpty { null }, if (c.percent > 0) "${c.percent}%" else null).joinToString(" · "),
@@ -95,7 +102,13 @@ fun DetailsScreen(state: DetailsUiState, onAction: (DetailsAction) -> Unit, onOp
                             // Wraps on narrow phones instead of pushing buttons off-screen.
                             androidx.compose.foundation.layout.FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 c.primary?.let { p ->
-                                    Button(onClick = { onOpen(p.target) }, modifier = Modifier.focusRequester(primaryFocus).focusHighlight(MaterialTheme.shapes.extraLarge).testTag("primary")) {
+                                    Button(
+                                        onClick = { onOpen(p.target) },
+                                        shape = if (manga) MaterialTheme.shapes.small else androidx.compose.material3.ButtonDefaults.shape,
+                                        colors = if (manga) androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiary, contentColor = androidx.compose.ui.graphics.Color.White)
+                                        else androidx.compose.material3.ButtonDefaults.buttonColors(),
+                                        modifier = Modifier.focusRequester(primaryFocus).focusHighlight(if (manga) MaterialTheme.shapes.small else MaterialTheme.shapes.extraLarge).testTag("primary"),
+                                    ) {
                                         Text(when (p) {
                                             is PrimaryAction.Play -> stringResource(R.string.action_play)
                                             is PrimaryAction.Resume -> stringResource(R.string.action_resume_at, timeLabel(p.positionMs))
@@ -103,8 +116,19 @@ fun DetailsScreen(state: DetailsUiState, onAction: (DetailsAction) -> Unit, onOp
                                         })
                                     }
                                 }
-                                FilledTonalButton(onClick = { onAction(DetailsAction.ToggleLibrary) }, modifier = Modifier.focusHighlight(MaterialTheme.shapes.extraLarge).testTag("my-library")) {
-                                    Text(stringResource(if (c.inLibrary) R.string.action_remove_from_library else R.string.action_add_to_library))
+                                if (manga) {
+                                    androidx.compose.material3.OutlinedButton(
+                                        onClick = { onAction(DetailsAction.ToggleLibrary) },
+                                        shape = MaterialTheme.shapes.small,
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier.focusHighlight(MaterialTheme.shapes.small).testTag("my-library"),
+                                    ) {
+                                        Text(stringResource(if (c.inLibrary) R.string.action_remove_from_library else R.string.action_add_to_library))
+                                    }
+                                } else {
+                                    FilledTonalButton(onClick = { onAction(DetailsAction.ToggleLibrary) }, modifier = Modifier.focusHighlight(MaterialTheme.shapes.extraLarge).testTag("my-library")) {
+                                        Text(stringResource(if (c.inLibrary) R.string.action_remove_from_library else R.string.action_add_to_library))
+                                    }
                                 }
                                 // Wrong poster or details? The user decides the match.
                                 onFixMatch?.let { fix ->
@@ -118,8 +142,12 @@ fun DetailsScreen(state: DetailsUiState, onAction: (DetailsAction) -> Unit, onOp
                 }
                 if (c.seasons.isNotEmpty()) {
                     item { SectionHeader(stringResource(R.string.details_seasons)) }
-                    items(c.seasons, key = { "s${it.seasonId}" }) { s ->
+                    items(c.seasons.size, key = { "s${c.seasons[it].seasonId}" }) { idx ->
+                        val s = c.seasons[idx]
                         ListRow(s.name, supporting = stringResource(R.string.details_episode_count, s.episodes), onClick = { onOpen(OpenTarget.Episodes(c.itemId, s.seasonId)) })
+                        if (manga && idx < c.seasons.lastIndex) {
+                            androidx.compose.material3.HorizontalDivider(Modifier.padding(horizontal = gutter), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        }
                     }
                 }
                 if (c.versions.size > 1 || (c.versions.isNotEmpty() && c.seasons.isEmpty())) {
@@ -132,9 +160,22 @@ fun DetailsScreen(state: DetailsUiState, onAction: (DetailsAction) -> Unit, onOp
                             v.onDevice && !v.isLocal -> "${v.detail} · $onDevice"
                             else -> v.detail
                         }
-                        ListRow(v.name, supporting = supporting, onClick = { onOpen(v.target) },
-                            trailing = if (v.isLocal) null else { { DownloadButton(v, progress, onAction) } },
-                            modifier = Modifier.testTag("version:${v.mediaId}"))
+                        if (manga) {
+                            androidx.compose.material3.Surface(
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+                                color = androidx.compose.ui.graphics.Color.Transparent,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 4.dp),
+                            ) {
+                                ListRow(v.name, supporting = supporting, onClick = { onOpen(v.target) },
+                                    trailing = if (v.isLocal) null else { { DownloadButton(v, progress, onAction) } },
+                                    modifier = Modifier.testTag("version:${v.mediaId}"))
+                            }
+                        } else {
+                            ListRow(v.name, supporting = supporting, onClick = { onOpen(v.target) },
+                                trailing = if (v.isLocal) null else { { DownloadButton(v, progress, onAction) } },
+                                modifier = Modifier.testTag("version:${v.mediaId}"))
+                        }
                     }
                 }
             }

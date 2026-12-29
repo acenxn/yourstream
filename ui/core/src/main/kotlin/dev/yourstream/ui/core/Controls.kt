@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -48,15 +49,45 @@ data class ChipOption<T>(val value: T, val label: String)
 @Composable
 fun <T> ChipRow(options: List<ChipOption<T>>, selected: T?, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
     val haptics = rememberHaptics()
+    val manga = LocalMangaStyle.current
+    val chipShape = if (manga) androidx.compose.foundation.shape.CircleShape else androidx.compose.foundation.shape.RoundedCornerShape(10.dp)
     Row(
         modifier.horizontalScroll(rememberScrollState()).padding(horizontal = LocalDimens.current.gutter),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         options.forEach { o ->
+            val selectedNow = o.value == selected
             FilterChip(
-                selected = o.value == selected, onClick = { if (o.value != selected) haptics.perform(Haptic.SELECT); onSelect(o.value) }, label = { Text(o.label) },
-                leadingIcon = if (o.value == selected) ({ Icon(Icons.Filled.Check, contentDescription = null) }) else null,
-                modifier = Modifier.focusHighlight(MaterialTheme.shapes.small).testTag("chip:${o.label}"),
+                selected = selectedNow, onClick = { if (!selectedNow) haptics.perform(Haptic.SELECT); onSelect(o.value) }, label = { Text(o.label) },
+                leadingIcon = if (selectedNow) ({ Icon(Icons.Filled.Check, contentDescription = null) }) else null,
+                shape = chipShape,
+                colors = if (manga) androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.onSurface,
+                    selectedLabelColor = MaterialTheme.colorScheme.surface,
+                    selectedLeadingIconColor = MaterialTheme.colorScheme.surface,
+                    containerColor = Color.Transparent,
+                    labelColor = MaterialTheme.colorScheme.onSurface,
+                ) else androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
+                    selectedLabelColor = MaterialTheme.colorScheme.onSurface,
+                    selectedLeadingIconColor = MaterialTheme.colorScheme.onSurface,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+                border = if (manga) androidx.compose.material3.FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = selectedNow,
+                    borderColor = MaterialTheme.colorScheme.outlineVariant,
+                    selectedBorderColor = MaterialTheme.colorScheme.onSurface,
+                    borderWidth = 1.dp,
+                ) else androidx.compose.material3.FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = selectedNow,
+                    borderColor = MaterialTheme.colorScheme.outlineVariant,
+                    selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                    borderWidth = 1.dp,
+                ),
+                modifier = Modifier.focusHighlight(chipShape).testTag("chip:${o.label}"),
             )
         }
     }
@@ -108,11 +139,30 @@ fun <T> MenuChip(
     modifier: Modifier = Modifier, highlighted: Boolean = false, tag: String = "menu:$label",
 ) {
     var open by remember { mutableStateOf(false) }
+    val manga = LocalMangaStyle.current
+    val chipShape = if (manga) androidx.compose.material3.FilterChipDefaults.shape else androidx.compose.foundation.shape.RoundedCornerShape(10.dp)
     Box(modifier) {
         FilterChip(
             selected = highlighted, onClick = { open = true }, label = { Text(label, maxLines = 1) },
             trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null) },
-            modifier = Modifier.focusHighlight(MaterialTheme.shapes.small).testTag(tag),
+            shape = chipShape,
+            colors = if (manga) androidx.compose.material3.FilterChipDefaults.filterChipColors()
+            else androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
+                selectedLabelColor = MaterialTheme.colorScheme.onSurface,
+                selectedTrailingIconColor = MaterialTheme.colorScheme.onSurface,
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            ),
+            border = if (manga) androidx.compose.material3.FilterChipDefaults.filterChipBorder(enabled = true, selected = highlighted)
+            else androidx.compose.material3.FilterChipDefaults.filterChipBorder(
+                enabled = true,
+                selected = highlighted,
+                borderColor = MaterialTheme.colorScheme.outlineVariant,
+                selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                borderWidth = 1.dp,
+            ),
+            modifier = Modifier.focusHighlight(chipShape).testTag(tag),
         )
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             options.forEach { o ->
@@ -141,13 +191,18 @@ fun ScreenScaffold(
     content: @Composable () -> Unit,
 ) {
     val tv = LocalWindowLayout.current.isTv
+    val manga = LocalMangaStyle.current
     Column(modifier.fillMaxSize()) {
         TopAppBar(
             title = {
                 Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
                         title,
-                        style = if (tv) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineSmall,
+                        style = when {
+                            tv -> MaterialTheme.typography.headlineMedium
+                            !manga && onBack == null -> MaterialTheme.typography.headlineMedium
+                            else -> MaterialTheme.typography.headlineSmall
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false).semantics { heading() },
@@ -158,7 +213,19 @@ fun ScreenScaffold(
             navigationIcon = {
                 if (onBack != null && !tv) {
                     IconButton(onClick = onBack, modifier = Modifier.focusHighlight()) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.ui_back))
+                        if (!manga) {
+                            androidx.compose.material3.Surface(
+                                shape = androidx.compose.foundation.shape.CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier.size(38.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.ui_back))
+                                }
+                            }
+                        } else {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.ui_back))
+                        }
                     }
                 }
             },
@@ -166,6 +233,9 @@ fun ScreenScaffold(
             colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
             modifier = Modifier.padding(horizontal = if (tv) LocalDimens.current.gutter - 16.dp else 0.dp),
         )
+        if (manga) {
+            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        }
         content()
     }
 }

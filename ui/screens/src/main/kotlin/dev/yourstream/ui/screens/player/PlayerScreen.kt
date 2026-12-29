@@ -479,17 +479,20 @@ fun PlayerScreen(
                     dev.yourstream.playback.stream.SkipKind.CREDITS -> R.string.player_skip_credits
                 },
             )
+            val manga = dev.yourstream.ui.core.LocalMangaStyle.current
+            val skipShape = if (manga) MaterialTheme.shapes.medium else CircleShape
             Surface(
-                shape = CircleShape,
-                color = Color.White,
-                contentColor = Color.Black,
+                shape = skipShape,
+                color = if (manga) Color.Black.copy(alpha = 0.80f) else Color.White,
+                contentColor = if (manga) Color.White else Color.Black,
+                border = if (manga) androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)) else null,
                 modifier = Modifier.align(Alignment.BottomEnd)
                     .padding(end = 24.dp, bottom = if (controls) 168.dp else 32.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Row(
                         Modifier.heightIn(min = 48.dp)
-                            .focusHighlight(CircleShape)
+                            .focusHighlight(skipShape)
                             .clickable(role = Role.Button) {
                                 if (activeSkip.kind == dev.yourstream.playback.stream.SkipKind.CREDITS &&
                                     next != null && duration > 0 && activeSkip.endMs >= duration - 3_000L
@@ -505,6 +508,9 @@ fun PlayerScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Icon(AppIcons.SkipNext, null, modifier = Modifier.size(18.dp))
+                        if (manga) {
+                            Box(Modifier.size(5.dp).background(MaterialTheme.colorScheme.tertiary, CircleShape))
+                        }
                         Text(skipLabel, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                     }
                     IconButton(
@@ -877,6 +883,7 @@ private fun BoxScope.Panel(
     else MaterialTheme.shapes.extraLarge.copy(topEnd = androidx.compose.foundation.shape.CornerSize(0.dp), bottomEnd = androidx.compose.foundation.shape.CornerSize(0.dp))
     Surface(
         shape = shape, color = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 2.dp,
+        border = if (dev.yourstream.ui.core.LocalMangaStyle.current) androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)) else null,
         modifier = (if (compact) Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = 480.dp)
         else Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(400.dp)).testTag("panel:${panel.name.lowercase()}"),
     ) {

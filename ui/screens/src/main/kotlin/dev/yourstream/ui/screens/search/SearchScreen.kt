@@ -1,5 +1,6 @@
 package dev.yourstream.ui.screens.search
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -155,13 +157,21 @@ fun SearchScreen(state: SearchUiState, onAction: (SearchAction) -> Unit, onOpen:
 @Composable
 private fun SearchField(query: String, onAction: (SearchAction) -> Unit, modifier: Modifier, onSearch: () -> Unit) {
     val d = LocalDimens.current
-    val shape = RoundedCornerShape(16.dp)
+    val manga = dev.yourstream.ui.core.LocalMangaStyle.current
+    val shape = if (manga) MaterialTheme.shapes.medium else RoundedCornerShape(16.dp)
+    val dark = MaterialTheme.colorScheme.surface.luminanceCompat() < 0.5f
+    val container = if (manga) {
+        if (dark) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surfaceContainerLowest
+    } else MaterialTheme.colorScheme.surfaceContainerHigh
     TextField(
         value = query,
         onValueChange = { onAction(SearchAction.QueryChanged(it)) },
         placeholder = { Text(stringResource(R.string.search_placeholder)) },
         singleLine = true,
         shape = shape,
+        leadingIcon = {
+            Icon(Icons.Filled.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        },
         trailingIcon = {
             if (query.isNotEmpty()) IconButton(onClick = { onAction(SearchAction.Clear) }, modifier = Modifier.focusHighlight().testTag("search-clear")) {
                 Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.search_clear))
@@ -169,14 +179,21 @@ private fun SearchField(query: String, onAction: (SearchAction) -> Unit, modifie
         },
         colors = TextFieldDefaults.colors(
             focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, disabledIndicatorColor = Color.Transparent,
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh, unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            focusedContainerColor = container, unfocusedContainerColor = container,
         ),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { onSearch() }),
         modifier = modifier.padding(start = d.gutter, end = d.gutter, top = 6.dp, bottom = 14.dp).widthIn(max = 720.dp).fillMaxWidth()
+            .border(
+                if (manga) 1.5.dp else 1.dp,
+                if (manga) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f) else MaterialTheme.colorScheme.outlineVariant,
+                shape,
+            )
             .focusHighlight(shape).testTag("search-field"),
     )
 }
+
+private fun Color.luminanceCompat(): Float = 0.2126f * red + 0.7152f * green + 0.0722f * blue
 
 private fun LazyListScope.recent(recent: List<String>, onAction: (SearchAction) -> Unit, onRowFocus: (String, Boolean) -> Unit) {
     item(key = "recent-title") {
@@ -262,12 +279,22 @@ private fun DiscoverChips(d: DiscoverUiState, onAction: (SearchAction) -> Unit) 
 private fun DropdownChip(label: String, tag: String, options: List<Pair<String, String>>, enabled: Boolean, onPick: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val haptics = dev.yourstream.ui.core.rememberHaptics()
+    val manga = dev.yourstream.ui.core.LocalMangaStyle.current
+    val chipShape = if (manga) androidx.compose.foundation.shape.CircleShape else RoundedCornerShape(12.dp)
     Box {
         FilterChip(
             selected = false, onClick = { open = true }, enabled = enabled, label = { Text(label, maxLines = 1) },
             trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null, Modifier.size(FilterChipDefaults.IconSize)) },
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.heightIn(min = 40.dp).focusHighlight(RoundedCornerShape(16.dp)).testTag(tag),
+            shape = chipShape,
+            colors = FilterChipDefaults.filterChipColors(
+                containerColor = if (manga) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer,
+                labelColor = MaterialTheme.colorScheme.onSurface,
+            ),
+            border = FilterChipDefaults.filterChipBorder(
+                enabled = enabled, selected = false,
+                borderColor = MaterialTheme.colorScheme.outlineVariant, borderWidth = 1.dp,
+            ),
+            modifier = Modifier.heightIn(min = 40.dp).focusHighlight(chipShape).testTag(tag),
         )
         DropdownMenu(open, onDismissRequest = { open = false }) {
             options.forEach { (id, text) ->
@@ -352,8 +379,11 @@ private fun LazyListScope.results(state: SearchUiState, onAction: (SearchAction)
 /** An empty or failed state as a card in the list, with Retry when [onRetry] is given. */
 @Composable
 private fun Notice(title: Int, message: Int?, tag: String, onRetry: (() -> Unit)? = null) {
+    val manga = dev.yourstream.ui.core.LocalMangaStyle.current
     Surface(
-        shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = if (manga) MaterialTheme.shapes.medium else RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = androidx.compose.foundation.BorderStroke(if (manga) 1.dp else 0.5.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth().padding(horizontal = LocalDimens.current.gutter, vertical = 12.dp).testTag(tag),
     ) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {

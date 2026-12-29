@@ -5,6 +5,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,6 +27,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Icon
@@ -45,8 +48,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -152,13 +157,56 @@ private fun CardFrame(
     if (menu) CardActionsMenu(model.title, actions) { menu = false }
 }
 
+/**
+ * NuvioMobile's subtle specular edge + top gloss sheen on cards in Classic mode (no-op in Manga).
+ */
+@Composable
+fun Modifier.nuvioCardDepth(shape: androidx.compose.ui.graphics.Shape): Modifier {
+    if (LocalMangaStyle.current) return this
+    val dark = 0.2126f * MaterialTheme.colorScheme.surface.red +
+        0.7152f * MaterialTheme.colorScheme.surface.green +
+        0.0722f * MaterialTheme.colorScheme.surface.blue < 0.5f
+    if (!dark) {
+        return this.border(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), shape)
+    }
+    return this
+        .border(
+            width = 1.dp,
+            brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.06f), Color.White.copy(alpha = 0.04f)),
+            ),
+            shape = shape,
+        )
+        .drawWithContent {
+            drawContent()
+            val sheenHeight = size.height * 0.22f
+            if (sheenHeight > 0f) {
+                val path = when (val o = shape.createOutline(size, layoutDirection, this)) {
+                    is androidx.compose.ui.graphics.Outline.Rectangle -> androidx.compose.ui.graphics.Path().apply { addRect(o.rect) }
+                    is androidx.compose.ui.graphics.Outline.Rounded -> androidx.compose.ui.graphics.Path().apply { addRoundRect(o.roundRect) }
+                    is androidx.compose.ui.graphics.Outline.Generic -> o.path
+                }
+                clipPath(path) {
+                    drawRect(
+                        brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                            colors = listOf(Color.White.copy(alpha = 0.05f), Color.Transparent),
+                            startY = 0f,
+                            endY = sheenHeight,
+                        ),
+                        size = androidx.compose.ui.geometry.Size(size.width, sheenHeight),
+                    )
+                }
+            }
+        }
+}
+
 /** A 2:3 poster card: artwork, badges, progress, title and subtitle below. */
 @Composable
 fun PosterCard(model: MediaCardModel, onClick: () -> Unit, modifier: Modifier = Modifier, actions: List<CardAction> = emptyList()) {
     CardFrame(model, onClick, actions, modifier) {
         Column {
             val shape = cardShape()
-            Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).inkPanel(shape).clip(shape)) {
+            Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).inkPanel(shape).nuvioCardDepth(shape).clip(shape)) {
                 Artwork(model.posterUrl, model.title, Modifier.fillMaxSize())
                 Overlays(model)
             }
@@ -178,12 +226,13 @@ fun PosterCard(model: MediaCardModel, onClick: () -> Unit, modifier: Modifier = 
 /** A 16:9 card for Continue Watching: title over the artwork, progress along the bottom. */
 @Composable
 fun WideCard(model: MediaCardModel, onClick: () -> Unit, modifier: Modifier = Modifier, actions: List<CardAction> = emptyList()) {
+    val manga = LocalMangaStyle.current
     CardFrame(model, onClick, actions, modifier) {
         val shape = cardShape()
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).inkPanel(shape).clip(shape)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).inkPanel(shape, border = 1.25.dp).nuvioCardDepth(shape).clip(shape)) {
             Artwork(model.posterUrl, model.title, Modifier.fillMaxSize(), showInitials = false)
             Box(Modifier.fillMaxSize().background(BottomScrim))
-            Column(Modifier.align(Alignment.BottomStart).padding(12.dp)) {
+            Column(Modifier.align(Alignment.BottomStart).padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = if (manga || model.progress == null) 12.dp else 18.dp)) {
                 Text(model.title, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 listOfNotNull(model.subtitle, model.caption).joinToString(" · ").ifEmpty { null }?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -191,7 +240,11 @@ fun WideCard(model: MediaCardModel, onClick: () -> Unit, modifier: Modifier = Mo
             }
             model.badge?.let { Badge(it, Modifier.align(Alignment.TopStart).padding(8.dp)) }
             model.progress?.let { p ->
-                ProgressLine(p, Modifier.align(Alignment.BottomCenter).fillMaxWidth())
+                ProgressLine(
+                    p,
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .then(if (manga) Modifier else Modifier.padding(horizontal = 10.dp, vertical = 8.dp)),
+                )
             }
         }
     }
@@ -201,8 +254,15 @@ fun WideCard(model: MediaCardModel, onClick: () -> Unit, modifier: Modifier = Mo
 private fun BoxScope.Overlays(model: MediaCardModel) {
     model.badge?.let { Badge(it, Modifier.align(Alignment.TopStart).padding(6.dp)) }
     if (model.watched) {
-        Surface(shape = MaterialTheme.shapes.extraSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)) {
-            Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp).padding(2.dp), tint = MaterialTheme.colorScheme.onPrimary)
+        val manga = LocalMangaStyle.current
+        Surface(
+            shape = MaterialTheme.shapes.extraSmall,
+            color = if (manga) MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.92f) else MaterialTheme.colorScheme.primary,
+            border = if (manga) androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)) else null,
+            modifier = Modifier.align(Alignment.TopEnd).padding(6.dp),
+        ) {
+            Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp).padding(2.dp),
+                tint = if (manga) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onPrimary)
         }
     }
     model.progress?.let { p ->
@@ -212,8 +272,16 @@ private fun BoxScope.Overlays(model: MediaCardModel) {
 
 @Composable
 fun Badge(text: String, modifier: Modifier = Modifier) {
-    Surface(shape = MaterialTheme.shapes.extraSmall, color = Color.Black.copy(alpha = 0.7f), modifier = modifier) {
-        Text(text, style = MaterialTheme.typography.labelSmall, color = Color.White, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+    val manga = LocalMangaStyle.current
+    Surface(
+        shape = MaterialTheme.shapes.extraSmall,
+        color = if (manga) MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.92f) else Color.Black.copy(alpha = 0.7f),
+        border = if (manga) androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)) else null,
+        modifier = modifier,
+    ) {
+        Text(text, style = MaterialTheme.typography.labelSmall,
+            color = if (manga) MaterialTheme.colorScheme.onSurface else Color.White,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
     }
 }
 
@@ -374,21 +442,83 @@ private fun Modifier.combinedClickableCompat(onClick: () -> Unit) = this.combine
 /** Section title with an optional count and "See all". */
 @Composable
 fun SectionHeader(title: String, onSeeAll: (() -> Unit)? = null, count: String? = null, tag: String? = null) {
-    Row(
-        Modifier.fillMaxWidth().padding(start = LocalDimens.current.gutter, end = LocalDimens.current.gutter - 8.dp, top = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() }
-                .then(if (LocalMangaStyle.current) Modifier.padding(bottom = 4.dp).inkUnderline(MaterialTheme.colorScheme.onSurface) else Modifier))
-            // Where the row's titles come from ("From Telegram").
-            tag?.let {
-                Text(it.uppercase(), style = MaterialTheme.typography.labelSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = Color.White,
-                    modifier = Modifier.background(TelegramBlue, MaterialTheme.shapes.extraSmall).padding(horizontal = 6.dp, vertical = 2.dp).testTag("row-tag"))
+    val manga = LocalMangaStyle.current
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = LocalDimens.current.gutter, end = LocalDimens.current.gutter - 8.dp, top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+                if (manga) MangaAccentDot()
+                // Where the row's titles come from ("From Telegram").
+                tag?.let {
+                    if (manga) {
+                        Row(
+                            Modifier
+                                .background(Color.Transparent, androidx.compose.foundation.shape.RoundedCornerShape(4.dp))
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, androidx.compose.foundation.shape.RoundedCornerShape(4.dp))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .testTag("row-tag"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Box(Modifier.size(5.dp).background(MaterialTheme.colorScheme.tertiary, androidx.compose.foundation.shape.CircleShape))
+                            Text(it.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    } else {
+                        Text(it.uppercase(), style = MaterialTheme.typography.labelSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = Color.White,
+                            modifier = Modifier.background(TelegramBlue, MaterialTheme.shapes.extraSmall).padding(horizontal = 6.dp, vertical = 2.dp).testTag("row-tag"))
+                    }
+                }
+            }
+            count?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 8.dp)) }
+            onSeeAll?.let {
+                if (manga) {
+                    TextButton(onClick = it, modifier = Modifier.focusHighlight()) { Text(stringResource(R.string.ui_see_all)) }
+                } else {
+                    Box(
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .focusHighlight(androidx.compose.foundation.shape.CircleShape)
+                            .combinedClickableCompat(it)
+                            .padding(horizontal = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Surface(
+                            shape = androidx.compose.foundation.shape.CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.height(32.dp),
+                        ) {
+                            Row(
+                                Modifier.padding(start = 12.dp, end = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    stringResource(R.string.ui_see_all),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Icon(
+                                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
-        count?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 8.dp)) }
-        onSeeAll?.let { TextButton(onClick = it, modifier = Modifier.focusHighlight()) { Text(stringResource(R.string.ui_see_all)) } }
+        if (manga) {
+            androidx.compose.material3.HorizontalDivider(
+                Modifier.padding(horizontal = LocalDimens.current.gutter).padding(top = 4.dp),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+            )
+        }
     }
 }
 

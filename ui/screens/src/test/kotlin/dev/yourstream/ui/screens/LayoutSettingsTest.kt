@@ -5,6 +5,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.performTouchInput
@@ -412,5 +414,65 @@ class LayoutSettingsTest {
         assertTrue(!NavStyle.INK_DOCK.supportsGlow(manga = false))
         assertTrue(!NavStyle.PANELS.floating(manga = true))
         assertTrue(!NavStyle.CLASSIC.floating(manga = false))
+    }
+
+    @Test
+    fun jellyPhysicsDragAcrossTabsSelectsDestination() {
+        val motion = dev.yourstream.ui.screens.navigation.jelly.JellyMotion(0, 4)
+        motion.resize(320f, 64f, 4)
+        motion.begin(40f, 32f)
+        motion.drag(160f, 0f)
+        val landed = motion.finish()
+        assertEquals(2, landed)
+        repeat(60) { motion.advance(0.016) }
+        assertEquals(2f, motion.frame.position, 0.05f)
+
+        val selected = mutableListOf<TopLevel>()
+        compose.setContent {
+            CompositionLocalProvider(LocalAppSettings provides AppSettings(style = dev.yourstream.ui.screens.settings.UiStyle.CLASSIC, layout = LayoutSettings(navStyle = NavStyle.EXPANDED))) {
+                YourStreamTheme(WindowLayout.COMPACT) {
+                    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.width(360.dp)) {
+                        MainNavigationBar(TopLevel.HOME, { selected += it })
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("nav:bar").performTouchInput {
+            swipe(start = centerLeft + androidx.compose.ui.geometry.Offset(60f, 0f), end = centerRight - androidx.compose.ui.geometry.Offset(60f, 0f))
+        }
+        assertEquals(1, selected.size)
+        assertTrue(selected.single() != TopLevel.HOME, "drag landed on another tab: $selected")
+        val small = compose.onAllNodes(androidx.compose.ui.test.hasClickAction()).fetchSemanticsNodes().filter { n ->
+            with(compose.density) { n.size.width.toDp().value < 47.5f || n.size.height.toDp().value < 47.5f }
+        }
+        assertTrue(small.isEmpty(), "touch targets under 48 dp: ${small.map { it.size }}")
+    }
+
+    @Test
+    fun nuvioClassicFlatBarRendersAndSwitchesTabs() {
+        var labels by mutableStateOf(true)
+        var current by mutableStateOf(TopLevel.HOME)
+        compose.setContent {
+            CompositionLocalProvider(LocalAppSettings provides AppSettings(style = dev.yourstream.ui.screens.settings.UiStyle.CLASSIC, dockLabels = labels, layout = LayoutSettings(navStyle = NavStyle.CLASSIC))) {
+                YourStreamTheme(WindowLayout.COMPACT) {
+                    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.width(320.dp)) {
+                        MainNavigationBar(current, { current = it })
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("nav:bar").assertExists()
+        compose.onNodeWithTag("nav:HOME").assertIsSelected()
+        compose.onNodeWithText("Search", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("nav:LIBRARY").performClick()
+        assertEquals(TopLevel.LIBRARY, current)
+        val small = compose.onAllNodes(androidx.compose.ui.test.hasClickAction()).fetchSemanticsNodes().filter { n ->
+            with(compose.density) { n.size.width.toDp().value < 47.5f || n.size.height.toDp().value < 47.5f }
+        }
+        assertTrue(small.isEmpty(), "classic bar touch targets under 48 dp: ${small.map { it.size }}")
+
+        labels = false
+        compose.onNodeWithText("Search", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("nav:SEARCH").assert(androidx.compose.ui.test.hasContentDescription("Search"))
     }
 }

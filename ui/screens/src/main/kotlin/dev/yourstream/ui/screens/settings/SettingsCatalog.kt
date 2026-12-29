@@ -115,6 +115,7 @@ internal val LICENSES = listOf(
     License("ZXing", "QR codes for sign-in", "Apache License 2.0"),
     License("Material icons", "Icons", "Apache License 2.0"),
     License("Bangers", "Manga lettering font", "SIL Open Font License 1.1"),
+    License("Haze", "Backdrop blur for the floating navigation bar", "Apache License 2.0"),
 )
 
 /** Every setting, in the order pages list them. The hub, the pages and search all render from here. */

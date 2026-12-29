@@ -199,4 +199,57 @@ class UiComponentsTest {
         assertEquals(TitleColors.of("Vikram"), TitleColors.of("vikram"), "stable per title")
         assertEquals("1", initials("10"))
     }
+
+    @Test
+    fun minimalMangaTypographyUsesEditorialSansSerif() {
+        val t = Manga.typography(androidx.compose.material3.Typography())
+        kotlin.test.assertNotEquals(Manga.Lettering, t.titleLarge.fontFamily)
+        kotlin.test.assertNotEquals(Manga.Lettering, t.headlineSmall.fontFamily)
+    }
+
+    @Test
+    fun minimalMangaComponentsRenderInLightAndDark() {
+        var dark by androidx.compose.runtime.mutableStateOf(false)
+        compose.setContent {
+            YourStreamTheme(WindowLayout.COMPACT, darkTheme = dark, manga = true) {
+                androidx.compose.foundation.layout.Column {
+                    HeroBanner(
+                        HeroModel("hero", "Immortal", "Featured", "2026 · Action", null, 0.3f, "Play", "Details"),
+                        onPrimary = {}, onSecondary = {},
+                    )
+                    SectionHeader("Continue Watching", onSeeAll = {}, tag = "Telegram")
+                    PosterCard(MediaCardModel("p1", "Vikram", "2022", progress = 0.5f), {})
+                }
+            }
+        }
+        compose.onNodeWithTag("hero").assertExists()
+        compose.onNodeWithTag("row-tag", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("card:p1").assertExists()
+        dark = true
+        compose.waitForIdle()
+        compose.onNodeWithTag("hero").assertExists()
+        compose.onNodeWithTag("card:p1").assertExists()
+    }
+
+    @Test
+    fun classicNuvioThemeTokensAndCardDepthRenderInDarkAndLight() {
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF0D0D0D), Brand.dark.background)
+        var dark by androidx.compose.runtime.mutableStateOf(true)
+        compose.setContent {
+            YourStreamTheme(WindowLayout.COMPACT, darkTheme = dark, manga = false) {
+                androidx.compose.foundation.layout.Column {
+                    SectionHeader("Continue Watching", onSeeAll = {})
+                    PosterCard(MediaCardModel("cp1", "Dune", "2024", progress = 0.4f), {})
+                    WideCard(MediaCardModel("cw1", "Arrival", "2016", progress = 0.6f), {})
+                }
+            }
+        }
+        compose.onNodeWithText("See all").assertExists()
+        compose.onNodeWithTag("card:cp1").assertExists()
+        compose.onNodeWithTag("card:cw1").assertExists()
+        dark = false
+        compose.waitForIdle()
+        compose.onNodeWithTag("card:cp1").assertExists()
+        compose.onNodeWithTag("card:cw1").assertExists()
+    }
 }

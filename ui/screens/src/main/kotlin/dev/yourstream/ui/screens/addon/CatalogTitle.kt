@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -51,6 +52,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -75,6 +77,7 @@ import dev.yourstream.ui.core.ChipRow
 import dev.yourstream.ui.core.LocalDimens
 import dev.yourstream.ui.core.ScreenScaffold
 import dev.yourstream.ui.core.focusHighlight
+import dev.yourstream.ui.core.inkPanel
 import dev.yourstream.ui.screens.R
 import dev.yourstream.ui.screens.navigation.CatalogTitleRoute
 import dev.yourstream.ui.screens.navigation.OpenTarget
@@ -562,18 +565,42 @@ internal fun EpisodeCardsRow(episodes: List<CatalogVideo>, selected: String?, on
 @Composable
 internal fun EpisodeRow(e: CatalogVideo, selected: Boolean, onClick: () -> Unit) {
     val d = LocalDimens.current
-    Surface(
-        color = if (selected) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.background,
-        modifier = Modifier.fillMaxWidth().focusHighlight().clickable(onClick = onClick).testTag("episode:${e.id}"),
-    ) {
-        Row(Modifier.padding(horizontal = d.gutter, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            Box(Modifier.width(120.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small)) {
-                Artwork(e.thumbnail, e.title ?: "E${e.episode}", Modifier.fillMaxSize(), showInitials = false)
+    val manga = dev.yourstream.ui.core.LocalMangaStyle.current
+    Column(Modifier.fillMaxWidth()) {
+        Surface(
+            color = if (selected) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.background,
+            modifier = Modifier.fillMaxWidth().focusHighlight().clickable(onClick = onClick).testTag("episode:${e.id}"),
+        ) {
+            Row(Modifier.padding(horizontal = d.gutter, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                if (manga && e.episode != null) {
+                    Text(
+                        "%02d".format(java.util.Locale.ROOT, e.episode),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (selected) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.widthIn(min = 28.dp),
+                    )
+                }
+                Box(
+                    Modifier.width(120.dp).aspectRatio(16f / 9f)
+                        .then(if (manga) Modifier.inkPanel(MaterialTheme.shapes.small, border = 1.dp) else Modifier)
+                        .clip(MaterialTheme.shapes.small),
+                ) {
+                    Artwork(e.thumbnail, e.title ?: "E${e.episode}", Modifier.fillMaxSize(), showInitials = false)
+                }
+                Column(Modifier.weight(1f)) {
+                    val label = if (manga && e.episode != null) e.title.orEmpty().ifBlank { "Episode ${e.episode}" }
+                    else listOfNotNull(e.episode?.let { "$it." }, e.title).joinToString(" ")
+                    Text(label, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    e.released?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
             }
-            Column(Modifier.weight(1f)) {
-                Text(listOfNotNull(e.episode?.let { "$it." }, e.title).joinToString(" "), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                e.released?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            }
+        }
+        if (manga) {
+            androidx.compose.material3.HorizontalDivider(
+                Modifier.padding(horizontal = d.gutter),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+            )
         }
     }
 }
@@ -643,6 +670,7 @@ private fun Modifier.bleed(by: androidx.compose.ui.unit.Dp) = layout { measurabl
 @Composable
 private fun StreamChip(label: String, selected: Boolean, loading: Boolean, tag: String, onClick: () -> Unit) {
     val haptics = dev.yourstream.ui.core.rememberHaptics()
+    val manga = dev.yourstream.ui.core.LocalMangaStyle.current
     FilterChip(
         selected = selected, onClick = { if (!selected) haptics.perform(dev.yourstream.ui.core.Haptic.SELECT); onClick() }, label = { Text(label, maxLines = 1) },
         leadingIcon = when {
@@ -650,7 +678,22 @@ private fun StreamChip(label: String, selected: Boolean, loading: Boolean, tag: 
             selected -> ({ Icon(Icons.Filled.Check, contentDescription = null) })
             else -> null
         },
-        modifier = Modifier.focusHighlight(MaterialTheme.shapes.small).testTag(tag),
+        shape = if (manga) androidx.compose.foundation.shape.CircleShape else androidx.compose.material3.FilterChipDefaults.shape,
+        colors = if (manga) androidx.compose.material3.FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.onSurface,
+            selectedLabelColor = MaterialTheme.colorScheme.surface,
+            selectedLeadingIconColor = MaterialTheme.colorScheme.surface,
+            containerColor = androidx.compose.ui.graphics.Color.Transparent,
+            labelColor = MaterialTheme.colorScheme.onSurface,
+        ) else androidx.compose.material3.FilterChipDefaults.filterChipColors(),
+        border = if (manga) androidx.compose.material3.FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderColor = MaterialTheme.colorScheme.outlineVariant,
+            selectedBorderColor = MaterialTheme.colorScheme.onSurface,
+            borderWidth = 1.dp,
+        ) else androidx.compose.material3.FilterChipDefaults.filterChipBorder(enabled = true, selected = selected),
+        modifier = Modifier.focusHighlight(if (manga) androidx.compose.foundation.shape.CircleShape else MaterialTheme.shapes.small).testTag(tag),
     )
 }
 
@@ -692,10 +735,15 @@ private fun Missing(groups: List<StreamGroup>) {
 @Composable
 private fun StreamRow(s: AddonStream, torrents: Boolean, onStream: (AddonStream) -> Unit) {
     val haptics = dev.yourstream.ui.core.rememberHaptics()
+    val manga = dev.yourstream.ui.core.LocalMangaStyle.current
     // Torrents stay tappable while turned off: the tap asks to turn them on (TorrentConsentDialog).
     val usable = s.isLibrary || s.playable || s.externalUrl != null || s.isTorrent
+    val dark = MaterialTheme.colorScheme.surface.let { 0.2126f * it.red + 0.7152f * it.green + 0.0722f * it.blue } < 0.5f
     Surface(
-        shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = if (manga) MaterialTheme.shapes.medium else androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+        color = if (manga && !dark) MaterialTheme.colorScheme.surfaceContainerLowest else MaterialTheme.colorScheme.surfaceContainer,
+        border = if (manga) androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        else androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
         modifier = Modifier.fillMaxWidth().focusHighlight().clickable(enabled = usable) { haptics.perform(dev.yourstream.ui.core.Haptic.CONFIRM); onStream(s) }.testTag("stream"),
     ) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -709,8 +757,11 @@ private fun StreamRow(s: AddonStream, torrents: Boolean, onStream: (AddonStream)
                 if (size != null && !layout.badgesOnTop) SizeBadge(size)
                 when {
                     s.isLibrary -> s.languages.takeIf { it.isNotEmpty() }?.let { l ->
-                        Text(l.joinToString(" · ") { dev.yourstream.core.language.LanguageCatalog.displayName(it) }, style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            if (manga) Box(Modifier.size(5.dp).background(MaterialTheme.colorScheme.tertiary, androidx.compose.foundation.shape.CircleShape))
+                            Text(l.joinToString(" · ") { dev.yourstream.core.language.LanguageCatalog.displayName(it) }, style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary)
+                        }
                     }
                     s.playable -> Unit
                     s.isTorrent && torrents -> Text(stringResource(R.string.addon_stream_torrent), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
@@ -727,8 +778,14 @@ private fun StreamRow(s: AddonStream, torrents: Boolean, onStream: (AddonStream)
 /** "1.4 GB" on a stream result. */
 @Composable
 private fun SizeBadge(bytes: Long) {
-    androidx.compose.material3.Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.testTag("stream-size")) {
+    val manga = dev.yourstream.ui.core.LocalMangaStyle.current
+    androidx.compose.material3.Surface(
+        shape = MaterialTheme.shapes.small,
+        color = if (manga) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = if (manga) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSecondaryContainer,
+        border = if (manga) androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+        modifier = Modifier.testTag("stream-size"),
+    ) {
         Text(sizeLabel(bytes), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
     }
 }

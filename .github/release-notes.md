@@ -1,4 +1,9 @@
-## What's new in 0.16.3
+## What's new in 0.16.4
+
+- **Nuvio-inspired Classic UI & Liquid-Glass navigation:** ported NuvioMobile's frosted liquid-glass floating navigation bar (powered by Haze 1.7.3 with optional AGSL chromatic-dispersion rim refraction on API 33+), spring-driven draggable jelly capsule physics, RTL-aware tab indexing, live glass `NavPreview`, flat divider Classic bar, obsidian `#0D0D0D` palette, card depth sheen, pill `See all` buttons, circular back/hero action buttons, and refined Search/Settings/Add-on/Stream cards.
+- **Minimal Manga editorial theme:** refined Paper (`#F4EFE4`) and Ink (`#111111`) palettes, crisp `1–1.5 dp` hairline borders without heavy comic shadows, clean sans-serif editorial typography, restrained Manga Red focal points, subtle dot-grid missing-poster placeholders, tabular episode numbers, vertical synopsis accent rules, and hairline-framed Search/Player/Settings sheets.
+
+### Earlier in 0.16.3
 
 - **Fixed crash when starting movie playback:** replaced Kotlin interface delegation on Media3's `AudioSink` with `ForwardingAudioSink` to fix an infinite recursion `StackOverflowError` in `AudioSink.configure(...)`, and forwarded `MediaCodecAdapter` default methods (`useBuffer`, `registerOnBufferAvailableListener`) while only wrapping HEVC/DV codecs when HDR10+ stripping is enabled.
 - Added Robolectric regression tests covering `ControllableAudioSink`, `Hdr10PlusMaskingCodecAdapter`, and MP4 playback with both audio and video enabled.

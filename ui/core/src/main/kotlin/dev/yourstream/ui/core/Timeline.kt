@@ -94,7 +94,7 @@ fun Timeline(
     // Key scrubbing commits after a pause, so a run of presses is one seek.
     LaunchedEffect(scrub, byKeys) { if (byKeys && scrub != null) { delay(900); commit() } }
 
-    val primary = MaterialTheme.colorScheme.primary
+    val accent = if (LocalMangaStyle.current) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
     val active = focused || scrub != null
     BoxWithConstraints(
         modifier
@@ -145,7 +145,7 @@ fun Timeline(
                 drawRoundRect(color, Offset(0f, y), Size(size.width * fraction.coerceIn(0f, 1f), h), r)
             bar(1f, Color.White.copy(alpha = 0.25f))
             bar(bufferedMs.toFloat() / duration, Color.White.copy(alpha = 0.45f))
-            bar(shown.toFloat() / duration, primary)
+            bar(shown.toFloat() / duration, accent)
             if (chapterMarksMs.isNotEmpty()) {
                 val tickW = 2.dp.toPx()
                 for (mark in chapterMarksMs) {
@@ -156,7 +156,7 @@ fun Timeline(
                 }
             }
             val thumb = (if (active) 8.dp else 6.dp).toPx()
-            drawCircle(primary, thumb, Offset(size.width * shown / duration, size.height / 2))
+            drawCircle(accent, thumb, Offset(size.width * shown / duration, size.height / 2))
             if (focused) drawCircle(Color.White, thumb, Offset(size.width * shown / duration, size.height / 2), style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
         }
         scrub?.let { s ->

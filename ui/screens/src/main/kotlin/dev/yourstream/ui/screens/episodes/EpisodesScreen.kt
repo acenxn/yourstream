@@ -38,9 +38,18 @@ fun EpisodesRoute(onOpen: (OpenTarget) -> Unit, onBack: () -> Unit, vm: Episodes
 fun EpisodesScreen(state: EpisodesUiState, items: LazyPagingItems<EpisodeItem>, onAction: (EpisodesAction) -> Unit, onOpen: (OpenTarget) -> Unit, onBack: () -> Unit) {
     ScreenScaffold(stringResource(R.string.episodes_title), onBack = onBack) {
         StateContent(state.seasons) { tabs ->
+            val manga = dev.yourstream.ui.core.LocalMangaStyle.current
             Column {
                 state.nextUp?.let { (label, target) ->
-                    Button(onClick = { onOpen(target) }, modifier = Modifier.padding(LocalWindowLayout.current.gutter).focusHighlight().testTag("next-up")) {
+                    Button(
+                        onClick = { onOpen(target) },
+                        shape = if (manga) androidx.compose.material3.MaterialTheme.shapes.small else androidx.compose.material3.ButtonDefaults.shape,
+                        colors = if (manga) androidx.compose.material3.ButtonDefaults.buttonColors(
+                            containerColor = androidx.compose.material3.MaterialTheme.colorScheme.tertiary,
+                            contentColor = androidx.compose.ui.graphics.Color.White,
+                        ) else androidx.compose.material3.ButtonDefaults.buttonColors(),
+                        modifier = Modifier.padding(LocalWindowLayout.current.gutter).focusHighlight().testTag("next-up"),
+                    ) {
                         Text(stringResource(R.string.action_play_episode, label))
                     }
                 }
@@ -51,6 +60,15 @@ fun EpisodesScreen(state: EpisodesUiState, items: LazyPagingItems<EpisodeItem>, 
                             paged[i]?.let { e ->
                                 ListRow(
                                     title = e.title, progress = e.progress,
+                                    leading = if (manga) ({
+                                        Text(
+                                            "%02d".format(java.util.Locale.ROOT, i + 1),
+                                            style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
+                                            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                                            color = if (e.watched) androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                            else androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }) else null,
                                     supporting = when { !e.available -> stringResource(R.string.episode_unavailable); e.watched -> stringResource(R.string.watch_watched); else -> null },
                                     onClick = if (e.available) ({ onOpen(e.play) }) else null,
                                     trailing = {
@@ -59,6 +77,12 @@ fun EpisodesScreen(state: EpisodesUiState, items: LazyPagingItems<EpisodeItem>, 
                                         }
                                     },
                                 )
+                                if (manga && i < paged.itemCount - 1) {
+                                    androidx.compose.material3.HorizontalDivider(
+                                        Modifier.padding(horizontal = LocalWindowLayout.current.gutter),
+                                        color = androidx.compose.material3.MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                    )
+                                }
                             }
                         }
                     }

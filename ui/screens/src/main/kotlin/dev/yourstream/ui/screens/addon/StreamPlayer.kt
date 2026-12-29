@@ -674,6 +674,7 @@ private fun TracksPanel(
     ) {
         Surface(
             shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = if (dev.yourstream.ui.core.LocalMangaStyle.current) androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)) else null,
             modifier = Modifier.padding(16.dp).widthIn(max = 360.dp).heightIn(max = 480.dp)
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {}),
         ) {

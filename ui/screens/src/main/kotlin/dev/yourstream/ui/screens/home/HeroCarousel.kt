@@ -53,7 +53,6 @@ import dev.yourstream.ui.core.LocalWindowLayout
 import dev.yourstream.ui.core.WindowLayout
 import dev.yourstream.ui.core.focusHighlight
 import dev.yourstream.ui.core.inkPanel
-import dev.yourstream.ui.core.speedLines
 import dev.yourstream.ui.screens.R
 import dev.yourstream.ui.screens.navigation.OpenTarget
 import kotlinx.coroutines.delay
@@ -126,14 +125,22 @@ fun HeroCarouselPlaceholder(modifier: Modifier = Modifier) {
 @Composable
 private fun Slide(s: HeroSlide, compact: Boolean, onOpen: (OpenTarget) -> Unit, actionModifier: Modifier = Modifier) {
     val background = MaterialTheme.colorScheme.background
-    Box(Modifier.fillMaxSize().testTag("hero-slide:${s.key}")) {
+    Box(
+        Modifier.fillMaxSize()
+            .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
+            .testTag("hero-slide:${s.key}"),
+    ) {
         // With the title's logo drawn over it, artwork without the title printed on it.
         val art = if (compact) s.textlessPosterUrl ?: (if (s.logoUrl != null) s.backdropUrl else null) ?: s.posterUrl ?: s.backdropUrl
         else s.backdropUrl ?: s.textlessPosterUrl ?: s.posterUrl
         Artwork(art, s.title, Modifier.fillMaxSize(), showInitials = false)
-        // Fades into the page so the title reads on any artwork.
+        // Fades into the page so the title reads on any artwork (Nuvio multi-stop scrim).
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-            0f to Color.Transparent, 0.45f to Color.Transparent, 0.8f to background.copy(alpha = 0.85f), 1f to background,
+            0f to background.copy(alpha = 0.02f),
+            0.35f to background.copy(alpha = 0.12f),
+            0.62f to background.copy(alpha = 0.42f),
+            0.86f to background.copy(alpha = 0.88f),
+            1f to background,
         )))
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 8.dp),
@@ -186,21 +193,22 @@ private fun MangaSlide(s: HeroSlide, compact: Boolean, onOpen: (OpenTarget) -> U
     val g = dev.yourstream.ui.core.LocalDimens.current.gutter
     val panel = MaterialTheme.shapes.large
     Box(Modifier.fillMaxSize().padding(horizontal = g, vertical = 8.dp).testTag("hero-slide:${s.key}")) {
-        Box(Modifier.fillMaxSize().inkPanel(panel).clip(panel).testTag("hero-manga-panel")) {
+        Box(Modifier.fillMaxSize().inkPanel(panel, border = 1.5.dp).clip(panel).testTag("hero-manga-panel")) {
             val art = if (compact) s.textlessPosterUrl ?: (if (s.logoUrl != null) s.backdropUrl else null) ?: s.posterUrl ?: s.backdropUrl
             else s.backdropUrl ?: s.textlessPosterUrl ?: s.posterUrl
             Artwork(art, s.title, Modifier.fillMaxSize(), showInitials = false)
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                0f to Color.Black.copy(alpha = 0.15f), 0.45f to Color.Black.copy(alpha = 0.25f), 1f to Color.Black.copy(alpha = 0.92f),
+                0f to Color.Black.copy(alpha = 0.08f), 0.45f to Color.Black.copy(alpha = 0.25f), 1f to Color.Black.copy(alpha = 0.88f),
             )))
-            // Speed lines rushing out behind the title.
-            Box(Modifier.fillMaxSize().speedLines(Color.White.copy(alpha = 0.10f), seed = s.key.hashCode()))
             Column(
                 Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(if (compact) 18.dp else 28.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(stringResource(R.string.hero_featured).uppercase(), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.testTag("hero-manga-eyebrow"))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.size(5.dp).background(MaterialTheme.colorScheme.tertiary, CircleShape))
+                    Text(stringResource(R.string.hero_featured).uppercase(), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
+                        color = Color.White.copy(alpha = 0.9f), modifier = Modifier.testTag("hero-manga-eyebrow"))
+                }
                 if (s.logoUrl != null) {
                     Artwork(s.logoUrl, s.title, Modifier.fillMaxWidth(0.75f).height(96.dp).semantics { heading(); contentDescription = s.title }.testTag("hero-logo"),
                         contentScale = androidx.compose.ui.layout.ContentScale.Fit, showInitials = false, placeholder = false)
@@ -212,38 +220,40 @@ private fun MangaSlide(s: HeroSlide, compact: Boolean, onOpen: (OpenTarget) -> U
                 Text(listOfNotNull(type, s.genre, s.runtimeMinutes?.let(::runtimeLabel), s.year?.toString()).joinToString("  ·  "),
                     style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.testTag("hero-meta"))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     s.rating?.takeIf { it > 0 }?.let { r ->
-                        // An ink box: black lettering on white, a hard black edge.
-                        Text("★ %.1f".format(java.util.Locale.ROOT, r), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = Color.Black,
-                            modifier = Modifier.background(Color.White).border(2.dp, Color.Black).padding(horizontal = 8.dp, vertical = 3.dp).testTag("hero-rating"))
+                        Text("★ %.1f".format(java.util.Locale.ROOT, r), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = Color.White,
+                            modifier = Modifier.background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
+                                .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
+                                .padding(horizontal = 8.dp, vertical = 3.dp).testTag("hero-rating"))
                     }
                     s.languages.take(2).takeIf { it.isNotEmpty() }?.let { l ->
-                        Text(l.joinToString(" · ") { it.uppercase() }, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = Color.White,
-                            modifier = Modifier.border(2.dp, Color.White).padding(horizontal = 8.dp, vertical = 2.dp))
+                        Text(l.joinToString(" · ") { it.uppercase() }, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = Color.White,
+                            modifier = Modifier.background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
+                                .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
+                                .padding(horizontal = 8.dp, vertical = 3.dp))
                     }
                 }
                 Button(
                     onClick = { onOpen(s.open) }, shape = MaterialTheme.shapes.small,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-                    modifier = actionModifier.padding(top = 4.dp).heightIn(min = 48.dp).border(2.dp, Color.Black, MaterialTheme.shapes.small)
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiary, contentColor = Color.White),
+                    modifier = actionModifier.padding(top = 4.dp).heightIn(min = 48.dp)
                         .focusHighlight(MaterialTheme.shapes.small).testTag("hero-details"),
-                ) { Text(stringResource(R.string.hero_view_details).uppercase(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold) }
+                ) { Text(stringResource(R.string.hero_view_details).uppercase(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold) }
             }
         }
     }
 }
 
-/** One ink square per slide; the current one filled red. */
+/** Minimal dash indicators: wider active dash, muted dots for the others. */
 @Composable
 private fun MangaDots(count: Int, current: Int, modifier: Modifier) {
     if (count < 2) return
-    val ink = MaterialTheme.colorScheme.onBackground
-    Row(modifier.testTag("hero-dots"), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.testTag("hero-dots"), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         repeat(count) { i ->
-            Box(Modifier.animateContentSize().size(width = if (i == current) 22.dp else 10.dp, height = 10.dp)
-                .background(if (i == current) MaterialTheme.colorScheme.tertiary else Color.Transparent)
-                .border(2.dp, ink))
+            Box(Modifier.animateContentSize().size(width = if (i == current) 20.dp else 5.dp, height = 3.dp)
+                .clip(CircleShape)
+                .background(if (i == current) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.28f)))
         }
     }
 }

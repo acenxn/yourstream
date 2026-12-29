@@ -111,9 +111,9 @@ fun FloatingInkDock(
                 .fillMaxWidth()
                 .height(lerp(COMPACT_HEIGHT, 64.dp, f))
                 .drawWithCache {
-                    val strokePx = 2.5.dp.toPx()
+                    val strokePx = 2.dp.toPx()
                     val halfStroke = strokePx / 2f
-                    val shadowPx = 4.dp.toPx()
+                    val shadowPx = 3.dp.toPx()
                     val radiusPx = 14.dp.toPx()
                     val outerCorner = CornerRadius(radiusPx, radiusPx)
                     val borderCorner = CornerRadius((radiusPx - halfStroke).coerceAtLeast(0f))
@@ -158,7 +158,7 @@ fun FloatingInkDock(
                                     .align(Alignment.TopCenter)
                                     .padding(top = 1.dp)
                                     .width((tabWidth * 0.44f).coerceIn(24.dp, 44.dp))
-                                    .height(5.dp)
+                                    .height(4.dp)
                                     .background(accent, RoundedCornerShape(bottomStart = 3.dp, bottomEnd = 3.dp))
                                     .testTag("nav:ink-notch"),
                             )

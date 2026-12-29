@@ -63,11 +63,9 @@ fun HeroBanner(
     val d = LocalDimens.current
     val compact = LocalWindowLayout.current == WindowLayout.COMPACT
     val manga = LocalMangaStyle.current
-    Box(modifier.fillMaxWidth().height(d.heroHeight).padding(horizontal = d.gutter).inkPanel(MaterialTheme.shapes.large).clip(MaterialTheme.shapes.large).testTag("hero")) {
+    Box(modifier.fillMaxWidth().height(d.heroHeight).padding(horizontal = d.gutter).inkPanel(MaterialTheme.shapes.large, border = 1.5.dp).clip(MaterialTheme.shapes.large).testTag("hero")) {
         Artwork(model.posterUrl, model.title, Modifier.fillMaxSize(), showInitials = false)
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Color.Black.copy(alpha = 0.92f), 0.65f to Color.Black.copy(alpha = 0.55f), 1f to Color.Black.copy(alpha = 0.15f))))
-        // Manga: an action panel, speed lines rushing out behind the title.
-        if (manga) Box(Modifier.fillMaxSize().speedLines(Color.White.copy(alpha = if (model.posterUrl == null) 0.22f else 0.10f), seed = model.key.hashCode()))
         Row(Modifier.fillMaxSize().padding(if (compact) 16.dp else 32.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
             if (!compact) {
                 Artwork(model.posterUrl, model.title, Modifier.fillMaxHeight(0.9f).aspectRatio(2f / 3f).clip(MaterialTheme.shapes.medium))
@@ -80,11 +78,23 @@ fun HeroBanner(
                 model.meta?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.8f), maxLines = 1) }
                 model.progress?.let { ProgressLine(it, Modifier.widthIn(max = 280.dp).fillMaxWidth()) }
                 Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    // Light on the dark banner in every theme (the paper theme's primary is ink).
-                    Button(onClick = onPrimary, colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black), modifier = Modifier.then(if (primaryFocus != null) Modifier.focusRequester(primaryFocus) else Modifier).focusHighlight(MaterialTheme.shapes.extraLarge).testTag("hero-primary")) {
+                    val primaryShape = if (manga) MaterialTheme.shapes.small else androidx.compose.material3.ButtonDefaults.shape
+                    Button(
+                        onClick = onPrimary,
+                        shape = primaryShape,
+                        colors = if (manga) androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiary, contentColor = Color.White)
+                        else androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                        modifier = Modifier.then(if (primaryFocus != null) Modifier.focusRequester(primaryFocus) else Modifier).focusHighlight(if (manga) MaterialTheme.shapes.small else MaterialTheme.shapes.extraLarge).testTag("hero-primary"),
+                    ) {
                         Icon(Icons.Filled.PlayArrow, contentDescription = null); Text(model.primaryLabel, Modifier.padding(start = 6.dp))
                     }
-                    FilledTonalButton(onClick = onSecondary, colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(containerColor = Color.White.copy(alpha = 0.18f), contentColor = Color.White), modifier = Modifier.focusHighlight(MaterialTheme.shapes.extraLarge).testTag("hero-secondary")) { Text(model.secondaryLabel) }
+                    FilledTonalButton(
+                        onClick = onSecondary,
+                        shape = primaryShape,
+                        border = if (manga) androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.4f)) else null,
+                        colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(containerColor = Color.White.copy(alpha = if (manga) 0.14f else 0.18f), contentColor = Color.White),
+                        modifier = Modifier.focusHighlight(if (manga) MaterialTheme.shapes.small else MaterialTheme.shapes.extraLarge).testTag("hero-secondary"),
+                    ) { Text(model.secondaryLabel) }
                 }
             }
         }

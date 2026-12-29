@@ -1,6 +1,7 @@
 package dev.yourstream.ui.screens.settings
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,9 +10,14 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.clip
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
@@ -291,25 +297,57 @@ internal fun <T> Chips(title: String, options: List<Pair<T, String>>, selected: 
 private fun NavPreview(prefs: AppSettings) {
     var tab by remember { mutableStateOf(dev.yourstream.ui.screens.navigation.TopLevel.HOME) }
     var compact by remember { mutableStateOf(false) }
+    val previewHaze = rememberHazeState()
+    val manga = prefs.style == UiStyle.MANGA
     val connection = remember {
-        object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
-            override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
-                if (available.x < -4f) compact = true else if (available.x > 4f) compact = false
-                return androidx.compose.ui.geometry.Offset.Zero
+        dev.yourstream.ui.screens.navigation.AdaptiveBarScroll(threshold = 20f) { compact = it }
+    }
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("nav-preview"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(164.dp)
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(24.dp)),
+        ) {
+            Column(
+                Modifier.matchParentSize()
+                    .nestedScroll(connection)
+                    .let { m -> if (!manga) m.hazeSource(previewHaze) else m }
+                    .verticalScroll(androidx.compose.foundation.rememberScrollState())
+                    .background(colors.surfaceContainer)
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                repeat(3) { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        repeat(3) { col ->
+                            val start = androidx.compose.ui.graphics.lerp(colors.primary, colors.tertiary, (row + col) / 4f)
+                            Box(
+                                Modifier.weight(1f).height(72.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                                    .background(
+                                        androidx.compose.ui.graphics.Brush.linearGradient(
+                                            listOf(
+                                                start.copy(alpha = 0.25f + (row + col) * 0.10f),
+                                                colors.surfaceContainerHighest,
+                                            ),
+                                        ),
+                                    ),
+                            )
+                        }
+                    }
+                }
+            }
+            androidx.compose.runtime.CompositionLocalProvider(LocalAppSettings provides prefs) {
+                dev.yourstream.ui.screens.navigation.MainNavigationBar(
+                    tab,
+                    { tab = it },
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                    compactHint = compact && prefs.layout.navStyle == NavStyle.ADAPTIVE,
+                    hazeState = if (manga) null else previewHaze,
+                )
             }
         }
-    }
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("nav-preview"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(Modifier.fillMaxWidth().nestedScroll(connection).horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            repeat(12) { androidx.compose.material3.Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                modifier = Modifier.size(width = 56.dp, height = 40.dp)) {} }
-        }
-        androidx.compose.runtime.CompositionLocalProvider(LocalAppSettings provides prefs) {
-            dev.yourstream.ui.screens.navigation.MainNavigationBar(tab, { tab = it }, compactHint = compact && prefs.layout.navStyle == NavStyle.ADAPTIVE)
-        }
-        Text(stringResource(R.string.layout_nav_preview_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp))
+        Text(stringResource(R.string.layout_nav_preview_hint), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 20.dp))
     }
 }
 

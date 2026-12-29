@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -111,13 +112,16 @@ val BottomScrim: Brush = Brush.verticalGradient(0f to Color.Transparent, 0.45f t
  */
 @Composable
 fun ProgressLine(progress: Float, modifier: Modifier = Modifier, trackColor: Color = Color.White.copy(alpha = 0.25f)) {
+    val manga = LocalMangaStyle.current
     androidx.compose.material3.LinearProgressIndicator(
         progress = { progress.coerceIn(0f, 1f) },
-        modifier = modifier.height(4.dp),
+        modifier = modifier
+            .height(if (manga) 3.dp else 4.dp)
+            .then(if (manga) Modifier else Modifier.then(Modifier.graphicsLayer { clip = true; shape = androidx.compose.foundation.shape.CircleShape })),
         // Manga: progress is the one red accent on the page.
-        color = if (LocalMangaStyle.current) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+        color = if (manga) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
         trackColor = trackColor,
-        strokeCap = androidx.compose.ui.graphics.StrokeCap.Butt,
+        strokeCap = if (manga) androidx.compose.ui.graphics.StrokeCap.Butt else androidx.compose.ui.graphics.StrokeCap.Round,
         gapSize = 0.dp,
         drawStopIndicator = {},
     )

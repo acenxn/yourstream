@@ -49,6 +49,7 @@ dependencies {
     implementation(libs.androidx.media3.dash)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.zxing.core)
+    implementation(libs.haze)
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
 

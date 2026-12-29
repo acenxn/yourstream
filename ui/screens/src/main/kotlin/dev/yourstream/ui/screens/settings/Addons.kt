@@ -364,8 +364,13 @@ private val CardShape = RoundedCornerShape(28.dp)
 /** Add-ons · Active · Catalogs. */
 @Composable
 private fun Overview(state: AddonsUiState) {
-    Surface(shape = CardShape, color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth().inkPanel(CardShape).testTag("addons-overview")) {
+    val manga = dev.yourstream.ui.core.LocalMangaStyle.current
+    val shape = if (manga) CardShape else MaterialTheme.shapes.extraLarge
+    Surface(
+        shape = shape, color = MaterialTheme.colorScheme.surfaceContainer,
+        border = if (manga) null else androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        modifier = Modifier.fillMaxWidth().inkPanel(shape).testTag("addons-overview"),
+    ) {
         Row(Modifier.padding(vertical = 18.dp)) {
             Stat(state.addons.size, stringResource(R.string.addons_stat_addons), Modifier.weight(1f))
             Stat(state.active, stringResource(R.string.addons_stat_active), Modifier.weight(1f))
@@ -423,8 +428,13 @@ private fun AddonCard(row: AddonRow, first: Boolean, last: Boolean, onAction: (A
     val haptics = dev.yourstream.ui.core.rememberHaptics()
     val a = row.addon
     val c = MaterialTheme.colorScheme
-    Surface(shape = CardShape, color = c.surfaceContainer,
-        modifier = Modifier.fillMaxWidth().padding(end = 4.dp, bottom = 4.dp).inkPanel(CardShape).testTag("addon:${a.id}")) {
+    val manga = dev.yourstream.ui.core.LocalMangaStyle.current
+    val shape = if (manga) CardShape else MaterialTheme.shapes.extraLarge
+    Surface(
+        shape = shape, color = c.surfaceContainer,
+        border = if (manga) null else androidx.compose.foundation.BorderStroke(0.5.dp, c.outlineVariant.copy(alpha = 0.7f)),
+        modifier = Modifier.fillMaxWidth().inkPanel(shape).testTag("addon:${a.id}"),
+    ) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Logo(row)

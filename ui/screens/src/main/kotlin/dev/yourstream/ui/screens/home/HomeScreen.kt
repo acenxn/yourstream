@@ -255,7 +255,7 @@ private fun SetupPanel(kind: EmptyKind, action: (() -> Unit)?) {
     androidx.compose.material3.Surface(
         color = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainer,
         shape = androidx.compose.material3.MaterialTheme.shapes.large,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = d.gutter).padding(end = 4.dp, bottom = 4.dp)
+        modifier = Modifier.fillMaxWidth().padding(horizontal = d.gutter)
             .inkPanel(androidx.compose.material3.MaterialTheme.shapes.large).testTag("home-setup"),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

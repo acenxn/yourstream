@@ -53,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -144,13 +145,25 @@ internal fun TitleDetailsPage(
 /** Back on the left, the logo (once scrolled) in the middle, "My library" on the right. */
 @Composable
 private fun TopBar(state: CatalogTitleUiState, title: String, collapsed: Boolean, onBack: () -> Unit, onAction: (CatalogTitleAction) -> Unit) {
+    val manga = dev.yourstream.ui.core.LocalMangaStyle.current
     val bg by animateColorAsState(if (collapsed) MaterialTheme.colorScheme.background else Color.Transparent, label = "title-bar")
+    val buttonBg by animateColorAsState(
+        if (collapsed) MaterialTheme.colorScheme.surfaceContainer else Color.Black.copy(alpha = 0.42f),
+        label = "title-bar-btn",
+    )
+    val iconTint = if (collapsed) MaterialTheme.colorScheme.onBackground else Color.White
     Row(
         Modifier.fillMaxWidth().background(bg).padding(horizontal = 8.dp, vertical = 6.dp).heightIn(min = 56.dp).testTag("title-bar"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onBack, modifier = Modifier.focusHighlight(CircleShape).testTag("title-back")) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.title_back), tint = if (collapsed) MaterialTheme.colorScheme.onBackground else Color.White)
+            if (!manga) {
+                Box(Modifier.size(38.dp).background(buttonBg, CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.title_back), tint = iconTint)
+                }
+            } else {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.title_back), tint = iconTint)
+            }
         }
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
             if (collapsed) {
@@ -163,9 +176,17 @@ private fun TopBar(state: CatalogTitleUiState, title: String, collapsed: Boolean
         if (inLibrary != null) {
             val haptics = dev.yourstream.ui.core.rememberHaptics()
             IconButton(onClick = { haptics.toggle(!inLibrary); onAction(CatalogTitleAction.ToggleLibrary) }, modifier = Modifier.focusHighlight(CircleShape).testTag("title-library")) {
-                Icon(if (inLibrary) Icons.Filled.Check else Icons.Filled.Add,
-                    contentDescription = stringResource(if (inLibrary) R.string.title_remove_library else R.string.title_add_library),
-                    tint = if (collapsed) MaterialTheme.colorScheme.onBackground else Color.White)
+                if (!manga) {
+                    Box(Modifier.size(38.dp).background(buttonBg, CircleShape), contentAlignment = Alignment.Center) {
+                        Icon(if (inLibrary) Icons.Filled.Check else Icons.Filled.Add,
+                            contentDescription = stringResource(if (inLibrary) R.string.title_remove_library else R.string.title_add_library),
+                            tint = iconTint)
+                    }
+                } else {
+                    Icon(if (inLibrary) Icons.Filled.Check else Icons.Filled.Add,
+                        contentDescription = stringResource(if (inLibrary) R.string.title_remove_library else R.string.title_add_library),
+                        tint = iconTint)
+                }
             }
         } else Spacer(Modifier.size(48.dp))
     }
@@ -209,17 +230,22 @@ private fun Hero(state: CatalogTitleUiState, title: String, height: androidx.com
 @Composable
 private fun Actions(state: CatalogTitleUiState, onAction: (CatalogTitleAction) -> Unit, onOpenLibrary: (Long) -> Unit) {
     val g = LocalDimens.current.gutter
+    val manga = dev.yourstream.ui.core.LocalMangaStyle.current
     var menu by remember { mutableStateOf(false) }
     val haptics = dev.yourstream.ui.core.rememberHaptics()
     Row(Modifier.fillMaxWidth().padding(horizontal = g, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         val episode = state.episode?.takeIf { state.series }
+        val buttonShape = if (manga) MaterialTheme.shapes.medium else CircleShape
         Button(
-            onClick = { haptics.perform(dev.yourstream.ui.core.Haptic.CONFIRM); onAction(CatalogTitleAction.Play) }, shape = CircleShape, enabled = !state.series || state.episodes.isNotEmpty(),
-            colors = ButtonDefaults.buttonColors(
+            onClick = { haptics.perform(dev.yourstream.ui.core.Haptic.CONFIRM); onAction(CatalogTitleAction.Play) }, shape = buttonShape, enabled = !state.series || state.episodes.isNotEmpty(),
+            colors = if (manga) ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.tertiary,
+                contentColor = Color.White,
+            ) else ButtonDefaults.buttonColors(
                 containerColor = MaterialTheme.colorScheme.onBackground,
                 contentColor = MaterialTheme.colorScheme.background,
             ),
-            modifier = Modifier.weight(1f).height(56.dp).focusHighlight(CircleShape).testTag("title-play"),
+            modifier = Modifier.weight(1f).height(56.dp).focusHighlight(buttonShape).testTag("title-play"),
         ) {
             Icon(Icons.Filled.PlayArrow, contentDescription = null, Modifier.size(28.dp))
             Text(if (episode?.season != null && episode.episode != null) stringResource(R.string.title_play_episode, episode.season!!, episode.episode!!) else stringResource(R.string.title_play),
@@ -228,11 +254,13 @@ private fun Actions(state: CatalogTitleUiState, onAction: (CatalogTitleAction) -
         Box {
             val moreLabel = stringResource(R.string.action_more_info)
             Surface(
-                shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier.size(56.dp).clip(CircleShape)
+                shape = buttonShape,
+                color = if (manga) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = if (manga) androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+                modifier = Modifier.size(56.dp).clip(buttonShape)
                     .clickable(role = Role.Button, onClickLabel = moreLabel) { menu = true }
                     .semantics { contentDescription = moreLabel }
-                    .focusHighlight(CircleShape).testTag("title-more"),
+                    .focusHighlight(buttonShape).testTag("title-more"),
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
                     repeat(3) { Box(Modifier.size(5.dp).background(MaterialTheme.colorScheme.onSurface, CircleShape)) }
@@ -298,10 +326,19 @@ private fun Facts(state: CatalogTitleUiState) {
 
 @Composable
 private fun Rating(badge: String, badgeColor: Color, badgeText: Color, value: String, valueColor: Color) {
+    val manga = dev.yourstream.ui.core.LocalMangaStyle.current
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.testTag("rating:$badge")) {
-        Text(badge, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Black, color = badgeText,
-            modifier = Modifier.background(badgeColor, RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp))
-        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = valueColor)
+        if (manga) {
+            Text(badge, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(4.dp))
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp))
+                    .padding(horizontal = 6.dp, vertical = 1.dp))
+            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+        } else {
+            Text(badge, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Black, color = badgeText,
+                modifier = Modifier.background(badgeColor, RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp))
+            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = valueColor)
+        }
     }
 }
 
@@ -309,9 +346,17 @@ private fun Rating(badge: String, badgeColor: Color, badgeText: Color, value: St
 @Composable
 private fun Overview(text: String?) {
     if (text.isNullOrBlank()) return
+    val manga = dev.yourstream.ui.core.LocalMangaStyle.current
+    val accentBar = MaterialTheme.colorScheme.onSurface
     var open by rememberSaveable { mutableStateOf(false) }
     var overflows by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(horizontal = LocalDimens.current.gutter, vertical = 14.dp).testTag("title-overview")) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = LocalDimens.current.gutter, vertical = 14.dp)
+            .then(if (manga) Modifier.drawBehind {
+                drawRect(accentBar, size = androidx.compose.ui.geometry.Size(2.dp.toPx(), size.height))
+            }.padding(start = 14.dp) else Modifier)
+            .testTag("title-overview"),
+    ) {
         Text(text, style = MaterialTheme.typography.titleMedium, maxLines = if (open) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis,
             onTextLayout = { if (!open) overflows = it.hasVisualOverflow })
         if (overflows || open) {
@@ -340,8 +385,17 @@ private fun LazyListScope.episodes(state: CatalogTitleUiState, onAction: (Catalo
 
 @Composable
 private fun SectionHeading(text: String, modifier: Modifier = Modifier) {
-    Text(text, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
-        modifier = modifier.padding(horizontal = LocalDimens.current.gutter).padding(top = 24.dp, bottom = 12.dp).semantics { heading() })
+    val manga = dev.yourstream.ui.core.LocalMangaStyle.current
+    Column(modifier.fillMaxWidth().padding(horizontal = LocalDimens.current.gutter).padding(top = 24.dp, bottom = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(text, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+                modifier = Modifier.semantics { heading() })
+            if (manga) dev.yourstream.ui.core.MangaAccentDot()
+        }
+        if (manga) {
+            HorizontalDivider(Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+        }
+    }
 }
 
 /** Production companies: their logos on light tiles (the name when there is no logo). */

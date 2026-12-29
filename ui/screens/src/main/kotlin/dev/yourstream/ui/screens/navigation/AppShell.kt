@@ -6,6 +6,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -25,7 +26,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationRail
@@ -35,6 +38,10 @@ import androidx.compose.material3.PermanentNavigationDrawer
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -159,41 +166,59 @@ fun AdaptiveShell(
             }
         }
 
-        WindowLayout.MEDIUM -> Row(Modifier.fillMaxSize()) {
-            NavigationRail(Modifier.testTag("nav:rail")) {
-                MAIN_TABS.forEach { t ->
-                    NavigationRailItem(
-                        selected = t == current?.tab, onClick = { pick(t) },
-                        icon = { Icon(t.icon, contentDescription = null) }, label = { Text(stringResource(t.label)) },
-                        modifier = Modifier.focusHighlight().testTag("nav:${t.name}"),
-                    )
-                }
-            }
-            withStatus(
-                Modifier.weight(1f)
-                    .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.statusBars)
-                    .navigationBarsPadding(),
-            )
-        }
-
-        WindowLayout.EXPANDED -> PermanentNavigationDrawer(
-            drawerContent = {
-                PermanentDrawerSheet(Modifier.width(240.dp).testTag("nav:drawer")) {
+        WindowLayout.MEDIUM -> {
+            val manga = dev.yourstream.ui.core.LocalMangaStyle.current
+            Row(Modifier.fillMaxSize()) {
+                NavigationRail(
+                    containerColor = if (manga) androidx.compose.material3.NavigationRailDefaults.ContainerColor else androidx.compose.material3.MaterialTheme.colorScheme.background,
+                    modifier = Modifier.testTag("nav:rail"),
+                ) {
                     MAIN_TABS.forEach { t ->
-                        NavigationDrawerItem(
-                            label = { Text(stringResource(t.label)) }, selected = t == current?.tab, onClick = { pick(t) },
-                            icon = { Icon(t.icon, contentDescription = null) },
-                            modifier = Modifier.padding(horizontal = 12.dp).focusHighlight().testTag("nav:${t.name}"),
+                        NavigationRailItem(
+                            selected = t == current?.tab, onClick = { pick(t) },
+                            icon = { Icon(t.icon, contentDescription = null) }, label = { Text(stringResource(t.label)) },
+                            modifier = Modifier.focusHighlight().testTag("nav:${t.name}"),
                         )
                     }
                 }
-            },
-        ) {
-            withStatus(
-                Modifier.fillMaxSize()
-                    .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.statusBars)
-                    .navigationBarsPadding(),
-            )
+                if (!manga) {
+                    androidx.compose.material3.VerticalDivider(
+                        thickness = 0.5.dp,
+                        color = androidx.compose.material3.MaterialTheme.colorScheme.outlineVariant,
+                    )
+                }
+                withStatus(
+                    Modifier.weight(1f)
+                        .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.statusBars)
+                        .navigationBarsPadding(),
+                )
+            }
+        }
+
+        WindowLayout.EXPANDED -> {
+            val manga = dev.yourstream.ui.core.LocalMangaStyle.current
+            PermanentNavigationDrawer(
+                drawerContent = {
+                    PermanentDrawerSheet(
+                        drawerContainerColor = if (manga) androidx.compose.material3.DrawerDefaults.standardContainerColor else androidx.compose.material3.MaterialTheme.colorScheme.background,
+                        modifier = Modifier.width(240.dp).testTag("nav:drawer"),
+                    ) {
+                        MAIN_TABS.forEach { t ->
+                            NavigationDrawerItem(
+                                label = { Text(stringResource(t.label)) }, selected = t == current?.tab, onClick = { pick(t) },
+                                icon = { Icon(t.icon, contentDescription = null) },
+                                modifier = Modifier.padding(horizontal = 12.dp).focusHighlight().testTag("nav:${t.name}"),
+                            )
+                        }
+                    }
+                },
+            ) {
+                withStatus(
+                    Modifier.fillMaxSize()
+                        .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.statusBars)
+                        .navigationBarsPadding(),
+                )
+            }
         }
 
         WindowLayout.TV -> TvShell(current, pick, withStatus)
@@ -233,7 +258,13 @@ private fun TvShell(current: TopLevel?, onSelect: (TopLevel) -> Unit, content: @
  * they made tabs under 48 dp wide on 320 dp screens; kept for narrow screens and large fonts).
  */
 @Composable
-fun MainNavigationBar(current: TopLevel?, onSelect: (TopLevel) -> Unit, modifier: Modifier = Modifier, compactHint: Boolean = false) {
+fun MainNavigationBar(
+    current: TopLevel?,
+    onSelect: (TopLevel) -> Unit,
+    modifier: Modifier = Modifier,
+    compactHint: Boolean = false,
+    hazeState: HazeState? = null,
+) {
     val settings = dev.yourstream.ui.screens.settings.LocalAppSettings.current
     val labels = settings.dockLabels
     val manga = dev.yourstream.ui.core.LocalMangaStyle.current
@@ -242,35 +273,56 @@ fun MainNavigationBar(current: TopLevel?, onSelect: (TopLevel) -> Unit, modifier
     when (settings.layout.navStyle) {
         dev.yourstream.ui.screens.settings.NavStyle.INK_DOCK -> { FloatingInkDock(current, onSelect, labels, modifier); return }
         dev.yourstream.ui.screens.settings.NavStyle.PANELS -> { MangaNavigationBar(current, onSelect, labels, modifier); return }
-        dev.yourstream.ui.screens.settings.NavStyle.EXPANDED -> { FloatingNavigationBar(current, onSelect, labels, settings.layout.navGlow, modifier); return }
-        dev.yourstream.ui.screens.settings.NavStyle.COMPACT -> { FloatingNavigationBar(current, onSelect, labels, settings.layout.navGlow, modifier, compact = true); return }
+        dev.yourstream.ui.screens.settings.NavStyle.EXPANDED -> { FloatingNavigationBar(current, onSelect, labels, settings.layout.navGlow, modifier, hazeState = if (manga) null else hazeState); return }
+        dev.yourstream.ui.screens.settings.NavStyle.COMPACT -> { FloatingNavigationBar(current, onSelect, labels, settings.layout.navGlow, modifier, compact = true, hazeState = if (manga) null else hazeState); return }
         dev.yourstream.ui.screens.settings.NavStyle.ADAPTIVE -> {
             if (manga) FloatingInkDock(current, onSelect, labels, modifier, compact = compactHint)
-            else FloatingNavigationBar(current, onSelect, labels, settings.layout.navGlow, modifier, compact = compactHint)
+            else FloatingNavigationBar(current, onSelect, labels, settings.layout.navGlow, modifier, compact = compactHint, hazeState = hazeState)
             return
         }
         dev.yourstream.ui.screens.settings.NavStyle.CLASSIC -> Unit
     }
+    // NuvioMobile's flat Classic bar: background fill, hairline top divider, clean icon (+ optional label) tabs.
+    val colors = MaterialTheme.colorScheme
     Surface(
-        color = androidx.compose.material3.NavigationBarDefaults.containerColor,
-        tonalElevation = androidx.compose.material3.NavigationBarDefaults.Elevation,
-        modifier = modifier.testTag("nav:bar"),
+        color = colors.background,
+        modifier = modifier.fillMaxWidth().testTag("nav:bar"),
     ) {
-        Row(
-            Modifier.fillMaxWidth()
-                .windowInsetsPadding(androidx.compose.material3.NavigationBarDefaults.windowInsets)
-                .height(80.dp)
-                .selectableGroup(),
-            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-        ) {
-            MAIN_TABS.forEach { t ->
-                NavigationBarItem(
-                    selected = t == current?.tab, onClick = { onSelect(t) },
-                    icon = { Icon(t.icon, contentDescription = null) },
-                    label = { Text(stringResource(t.label), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
-                    alwaysShowLabel = labels,
-                    modifier = Modifier.focusHighlight().testTag("nav:${t.name}"),
-                )
+        Column(Modifier.fillMaxWidth()) {
+            HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
+            Row(
+                Modifier.fillMaxWidth()
+                    .windowInsetsPadding(androidx.compose.material3.NavigationBarDefaults.windowInsets)
+                    .height(if (labels) 64.dp else 56.dp)
+                    .selectableGroup(),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            ) {
+                MAIN_TABS.forEach { t ->
+                    val selected = t == current?.tab
+                    val tint = if (selected) colors.primary else colors.onSurfaceVariant
+                    val name = stringResource(t.label)
+                    Column(
+                        Modifier.weight(1f).fillMaxHeight()
+                            .selectable(selected = selected, onClick = { onSelect(t) }, role = androidx.compose.ui.semantics.Role.Tab)
+                            .focusHighlight()
+                            .testTag("nav:${t.name}"),
+                        horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+                    ) {
+                        Icon(t.icon, contentDescription = if (labels) null else name, tint = tint, modifier = Modifier.size(24.dp))
+                        if (labels) {
+                            Text(
+                                name,
+                                color = tint,
+                                fontSize = 11.sp,
+                                fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 3.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -287,6 +339,8 @@ private fun FloatingShell(
     indexing: dev.yourstream.ui.screens.IndexingStatus, onIndexing: () -> Unit, content: @Composable (Modifier) -> Unit,
 ) {
     var compact by remember { androidx.compose.runtime.mutableStateOf(false) }
+    val manga = dev.yourstream.ui.core.LocalMangaStyle.current
+    val hazeState = rememberHazeState()
     // Back to full size on another tab.
     androidx.compose.runtime.LaunchedEffect(current) { compact = false }
     val connection = remember(adaptive) { AdaptiveBarScroll { compact = it }.takeIf { adaptive } ?: object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {} }
@@ -297,6 +351,7 @@ private fun FloatingShell(
         ) {
             androidx.compose.foundation.layout.Box(
                 Modifier.fillMaxSize()
+                    .then(if (showBar && !manga) Modifier.hazeSource(state = hazeState) else Modifier)
                     .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.statusBars)
                     .let { if (showBar) it.consumeWindowInsets(androidx.compose.foundation.layout.WindowInsets.navigationBars) else it.navigationBarsPadding() }
                     .nestedScroll(connection),
@@ -306,7 +361,13 @@ private fun FloatingShell(
                     .padding(bottom = 8.dp + if (showBar) FloatingBarClearance + navInset else 0.dp))
             }
         }
-        if (showBar) MainNavigationBar(current, onSelect, Modifier.align(androidx.compose.ui.Alignment.BottomCenter), compactHint = compact)
+        if (showBar) MainNavigationBar(
+            current,
+            onSelect,
+            Modifier.align(androidx.compose.ui.Alignment.BottomCenter),
+            compactHint = compact,
+            hazeState = if (manga) null else hazeState,
+        )
     }
 }
 
