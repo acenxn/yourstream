@@ -60,7 +60,7 @@ abstract class BrowseViewModel(
     private val count: Flow<Int?> = filters.flatMapLatest { f -> media.count(query(f)) }.distinctUntilChanged().map<Int, Int?> { it }.catch { emit(null) }
 
     val state: StateFlow<BrowseUiState> = combine(filters, count) { f, n -> BrowseUiState(f, controls, n) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BrowseUiState(filters.value, controls))
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(Long.MAX_VALUE), BrowseUiState(filters.value, controls))
 
     val items: Flow<PagingData<Tile>> = filters
         .flatMapLatest { f -> source(query(f)) }

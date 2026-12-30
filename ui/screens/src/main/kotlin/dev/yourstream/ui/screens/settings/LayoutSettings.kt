@@ -196,7 +196,7 @@ internal fun layoutEntries(): List<SettingEntry> = buildList {
 
     // ---- Navigation bar
     val na = SettingsPage.LAYOUT_NAVIGATION
-    add(entry("nav-style", na, R.string.layout_group_nav_style, R.string.layout_nav_style, "adaptive ink dock panel floating classic") {
+    add(entry("nav-style", na, R.string.layout_group_nav_style, R.string.layout_nav_style, "adaptive ink dock floating classic") {
         Chips(stringResource(R.string.layout_nav_style), NavStyle.entries.map { it to navStyleLabel(it) }, prefs.layout.navStyle, "pref-nav-style",
             stringResource(R.string.layout_nav_style_detail)) { change(prefs.copy(layout = prefs.layout.copy(navStyle = it))) }
     })
@@ -248,7 +248,6 @@ internal fun navStyleLabel(s: NavStyle) = stringResource(when (s) {
     NavStyle.INK_DOCK -> R.string.layout_nav_ink_dock
     NavStyle.EXPANDED -> R.string.layout_nav_expanded
     NavStyle.COMPACT -> R.string.layout_nav_compact
-    NavStyle.PANELS -> R.string.layout_nav_panels
     NavStyle.CLASSIC -> R.string.layout_nav_classic
 })
 
@@ -339,7 +338,7 @@ private fun NavPreview(prefs: AppSettings) {
                     tab,
                     { tab = it },
                     modifier = Modifier.align(Alignment.BottomCenter),
-                    compactHint = compact && prefs.layout.navStyle == NavStyle.ADAPTIVE,
+                    compactHint = compact && (prefs.layout.navStyle == NavStyle.ADAPTIVE || prefs.layout.navStyle == NavStyle.INK_DOCK),
                     hazeState = if (manga) null else previewHaze,
                 )
             }

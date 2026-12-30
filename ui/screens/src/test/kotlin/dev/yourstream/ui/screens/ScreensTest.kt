@@ -750,4 +750,30 @@ class ScreensTest {
         val afterTop = compose.onNodeWithText("Settings header").fetchSemanticsNode().boundsInRoot.top
         assertEquals(beforeTop, afterTop, "hiding nav bar must not shift content vertically")
     }
+
+    @Test
+    fun libraryEmptyDoesNotFlashSkeletonDuringPagingRefresh() {
+        val loading = androidx.paging.LoadStates(LoadState.Loading, LoadState.NotLoading(false), LoadState.NotLoading(false))
+        set {
+            val empty = androidx.compose.runtime.remember {
+                kotlinx.coroutines.flow.flowOf(PagingData.empty<Tile>(loading))
+            }
+            BrowseScreen("Library", EmptyKind.MY_LIBRARY_EMPTY, BrowseUiState(count = 0), empty.collectAsLazyPagingItems(), {}, {})
+        }
+        compose.onNodeWithTag(StateTags.EMPTY).assertExists()
+        compose.onNodeWithTag(StateTags.LOADING).assertDoesNotExist()
+    }
+
+    @Test
+    fun libraryUnknownCountDoesNotFlashSkeleton() {
+        val loading = androidx.paging.LoadStates(LoadState.Loading, LoadState.NotLoading(false), LoadState.NotLoading(false))
+        set {
+            val empty = androidx.compose.runtime.remember {
+                kotlinx.coroutines.flow.flowOf(PagingData.empty<Tile>(loading))
+            }
+            BrowseScreen("Library", EmptyKind.MY_LIBRARY_EMPTY, BrowseUiState(count = null), empty.collectAsLazyPagingItems(), {}, {})
+        }
+        compose.onNodeWithTag(StateTags.LOADING).assertDoesNotExist()
+        compose.onNodeWithTag("sort").assertDoesNotExist()
+    }
 }

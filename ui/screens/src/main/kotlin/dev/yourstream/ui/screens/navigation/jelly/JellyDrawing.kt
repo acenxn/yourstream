@@ -68,3 +68,47 @@ internal fun DrawScope.drawJellyPill(
         content()
     }
 }
+
+internal fun DrawScope.jellyBlockPath(
+    frame: JellyFrame,
+    count: Int,
+    cornerRadiusDp: Dp,
+    insetDp: Dp = 4.dp,
+): Path {
+    val inset = insetDp.toPx()
+    val tabWidth = (size.width - 2 * inset) / count
+    val itemHeight = size.height - 2 * inset
+    val centerX = inset + (frame.position + 0.5f) * tabWidth
+    val halfWidth = tabWidth * frame.pillScaleX / 2
+    val halfHeight = itemHeight * frame.pillScaleY / 2
+    val r = cornerRadiusDp.toPx().coerceAtMost(min(tabWidth, itemHeight) / 2)
+    return Path().apply {
+        addRoundRect(
+            RoundRect(
+                left = centerX - halfWidth,
+                top = size.height / 2 - halfHeight,
+                right = centerX + halfWidth,
+                bottom = size.height / 2 + halfHeight,
+                cornerRadius = CornerRadius(r * frame.pillScaleX, r * frame.pillScaleY),
+            ),
+        )
+    }
+}
+
+internal fun DrawScope.drawJellyBlock(
+    frame: JellyFrame,
+    count: Int,
+    surfaceColor: Color,
+    cornerRadiusDp: Dp,
+    insetDp: Dp = 4.dp,
+    content: () -> Unit,
+) {
+    clipPath(jellyBlockPath(frame, count, cornerRadiusDp, insetDp)) {
+        drawRect(
+            color = surfaceColor,
+            topLeft = Offset(-48.dp.toPx(), -16.dp.toPx()),
+            size = Size(size.width + 96.dp.toPx(), size.height + 32.dp.toPx()),
+        )
+        content()
+    }
+}

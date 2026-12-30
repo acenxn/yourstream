@@ -126,6 +126,7 @@ class LayoutSettingsTest {
         assertEquals(ContinueOpens.DETAILS, prefs.layout.continueOpens)
 
         page = SettingsPage.LAYOUT_NAVIGATION
+        compose.onNodeWithTag("pref-nav-style:Panel Grid").assertDoesNotExist()
         compose.onNodeWithTag("pref-nav-glow").assertDoesNotExist()
         compose.onNodeWithTag("pref-nav-style:Ink Dock").performClick()
         assertEquals(NavStyle.INK_DOCK, prefs.layout.navStyle)
@@ -413,6 +414,10 @@ class LayoutSettingsTest {
         store.update { it.copy(layout = it.layout.copy(navStyle = NavStyle.INK_DOCK)) }
         assertEquals(NavStyle.INK_DOCK, AppPreferences(context).settings.value.layout.navStyle)
 
+        context.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
+            .edit().putString("nav_style", "PANELS").commit()
+        assertEquals(NavStyle.ADAPTIVE, AppPreferences(context).settings.value.layout.navStyle, "legacy PANELS maps to ADAPTIVE")
+
         assertTrue(NavStyle.ADAPTIVE.floating(manga = true))
         assertTrue(!NavStyle.ADAPTIVE.supportsGlow(manga = true))
         assertTrue(NavStyle.ADAPTIVE.supportsGlow(manga = false))
@@ -420,8 +425,48 @@ class LayoutSettingsTest {
         assertTrue(NavStyle.INK_DOCK.floating(manga = false))
         assertTrue(!NavStyle.INK_DOCK.supportsGlow(manga = true))
         assertTrue(!NavStyle.INK_DOCK.supportsGlow(manga = false))
-        assertTrue(!NavStyle.PANELS.floating(manga = true))
         assertTrue(!NavStyle.CLASSIC.floating(manga = false))
+    }
+
+    @Test
+    fun inkDockStyleIsAdaptiveInClassicModeAndSupportsJellyDrag() {
+        val settings = AppSettings(style = dev.yourstream.ui.screens.settings.UiStyle.CLASSIC, layout = LayoutSettings(navStyle = NavStyle.INK_DOCK))
+        val selected = mutableListOf<TopLevel>()
+        compose.setContent {
+            CompositionLocalProvider(LocalAppSettings provides settings) {
+                YourStreamTheme(WindowLayout.COMPACT) {
+                    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.width(360.dp)) {
+                        dev.yourstream.ui.screens.navigation.AdaptiveShell(WindowLayout.COMPACT, TopLevel.HOME, { selected += it }) { m ->
+                            androidx.compose.foundation.lazy.LazyColumn(m.testTag("content")) {
+                                items(60) { androidx.compose.material3.Text("Row $it", androidx.compose.ui.Modifier.padding(16.dp)) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        fun capsuleHeight() = with(compose.density) { compose.onNodeWithTag("nav:capsule", useUnmergedTree = true).fetchSemanticsNode().size.height.toDp().value }
+        compose.onNodeWithTag("nav:ink-dock", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("nav:expanded").assertExists()
+        assertEquals(56f, capsuleHeight(), 0.5f)
+
+        compose.onNodeWithTag("content").performTouchInput { swipeUp() }
+        compose.onNodeWithTag("nav:compact").assertExists()
+        assertEquals(40f, capsuleHeight(), 0.5f)
+        val compactSmall = compose.onAllNodes(androidx.compose.ui.test.hasClickAction()).fetchSemanticsNodes().filter { n ->
+            with(compose.density) { n.size.width.toDp().value < 47.5f || n.size.height.toDp().value < 47.5f }
+        }
+        assertTrue(compactSmall.isEmpty(), "compact ink dock touch targets under 48 dp: ${compactSmall.map { it.size }}")
+
+        compose.onNodeWithTag("content").performTouchInput { swipeDown() }
+        compose.onNodeWithTag("nav:expanded").assertExists()
+        assertEquals(56f, capsuleHeight(), 0.5f)
+
+        compose.onNodeWithTag("nav:bar").performTouchInput {
+            swipe(start = centerLeft + androidx.compose.ui.geometry.Offset(60f, 0f), end = centerRight - androidx.compose.ui.geometry.Offset(60f, 0f))
+        }
+        assertEquals(1, selected.size)
+        assertTrue(selected.single() != TopLevel.HOME, "jelly drag selected another tab: $selected")
     }
 
     @Test

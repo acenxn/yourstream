@@ -34,11 +34,11 @@ enum class EpisodeCards { LIST, HORIZONTAL }
 /**
  * The phone navigation bar, as Nuvio offers it. ADAPTIVE: a floating bar that shrinks to icons
  * while scrolling down and grows back when scrolling up (in the manga look: [FloatingInkDock],
- * otherwise the glass [FloatingNavigationBar]); INK_DOCK: the manga floating ink dock always
- * expanded; EXPANDED / COMPACT: the glass floating bar always with names / always icons only;
- * PANELS: the manga panel grid; CLASSIC: the Material bar under the content.
+ * otherwise the glass [FloatingNavigationBar]); INK_DOCK: the manga floating ink dock with the
+ * same adaptive scroll folding and jelly spring physics; EXPANDED / COMPACT: the glass floating
+ * bar always with names / always icons only; CLASSIC: the flat bar under the content.
  */
-enum class NavStyle { ADAPTIVE, INK_DOCK, EXPANDED, COMPACT, PANELS, CLASSIC;
+enum class NavStyle { ADAPTIVE, INK_DOCK, EXPANDED, COMPACT, CLASSIC;
     /** Whether the bar floats over the content in the [manga] look. */
     fun floating(manga: Boolean): Boolean = this == INK_DOCK || this == EXPANDED || this == COMPACT || this == ADAPTIVE
     /** Whether the bar uses the glass glow option in the [manga] look. */
@@ -341,8 +341,14 @@ class AppPreferences @Inject constructor(@ApplicationContext context: Context) {
             episodeCards = enumOr(prefs.getString("episode_cards", null), EpisodeCards.LIST),
             showOverview = prefs.getBoolean("show_overview", true),
             showCast = prefs.getBoolean("show_cast", true),
-            // 0.11.4's "Floating" is now "Always expanded".
-            navStyle = prefs.getString("nav_style", null).let { if (it == "FLOATING") NavStyle.EXPANDED else enumOr(it, NavStyle.ADAPTIVE) },
+            // 0.11.4's "Floating" is now "Always expanded"; removed "PANELS" maps to "Adaptive".
+            navStyle = prefs.getString("nav_style", null).let {
+                when (it) {
+                    "FLOATING" -> NavStyle.EXPANDED
+                    "PANELS" -> NavStyle.ADAPTIVE
+                    else -> enumOr(it, NavStyle.ADAPTIVE)
+                }
+            },
             navGlow = prefs.getBoolean("nav_glow", true),
         ),
         homeRows = HomeRowsShown(

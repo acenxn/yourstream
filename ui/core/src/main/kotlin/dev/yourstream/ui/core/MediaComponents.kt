@@ -10,7 +10,6 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -121,6 +120,16 @@ internal fun posterGridColumns(maxWidth: Dp): Int = when {
     maxWidth >= 840.dp -> 4
     maxWidth >= 320.dp -> 3
     else -> 2
+}
+
+internal data class PosterGridCells(private val horizontalPadding: Dp) : GridCells {
+    override fun androidx.compose.ui.unit.Density.calculateCrossAxisCellSizes(availableSize: Int, spacing: Int): List<Int> {
+        val columns = posterGridColumns(availableSize.toDp() + horizontalPadding)
+        val usable = (availableSize - spacing * (columns - 1)).coerceAtLeast(0)
+        val base = usable / columns
+        val extra = usable % columns
+        return List(columns) { i -> base + if (i < extra) 1 else 0 }
+    }
 }
 
 /** The height of a poster's text block: 1 line in Classic (Nuvio) or 2 lines in Manga, plus subtitle and optional caption. */
@@ -437,6 +446,7 @@ fun <T> MediaGrid(
 ) {
     val d = LocalDimens.current
     val manga = LocalMangaStyle.current
+    val reserve = items.any { card(it).let { m -> m.caption != null && m.caption != m.badge } }
     val contentPadding = PaddingValues(
         start = d.gutter,
         top = if (manga) d.gutter else 10.dp,
@@ -445,22 +455,10 @@ fun <T> MediaGrid(
     )
     val hGap = if (manga || style != CardStyle.POSTER) d.cardGap else 10.dp
     val vGap = if (manga || style != CardStyle.POSTER) d.rowGap else 16.dp
-    if (style == CardStyle.POSTER) {
-        BoxWithConstraints(modifier.fillMaxSize()) {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(posterGridColumns(maxWidth)),
-                modifier = Modifier.fillMaxSize().testTag("grid").focusRestorer(),
-                contentPadding = contentPadding,
-                horizontalArrangement = Arrangement.spacedBy(hGap),
-                verticalArrangement = Arrangement.spacedBy(vGap),
-            ) {
-                header?.let { h -> item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { h() } }
-                items(items, key = { card(it).key }) { item -> MediaCard(card(item), { onClick(item) }, style = style, actions = actions(item)) }
-            }
-        }
-    } else {
+    val columns = if (style == CardStyle.POSTER) PosterGridCells(d.gutter * 2) else GridCells.Adaptive(cardWidth(style))
+    CompositionLocalProvider(LocalReserveCaption provides reserve) {
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(cardWidth(style)),
+            columns = columns,
             modifier = modifier.fillMaxSize().testTag("grid").focusRestorer(),
             contentPadding = contentPadding,
             horizontalArrangement = Arrangement.spacedBy(hGap),
@@ -486,6 +484,7 @@ fun <T : Any> PagedMediaGrid(
 ) {
     val d = LocalDimens.current
     val manga = LocalMangaStyle.current
+    val reserve = items.itemSnapshotList.items.any { card(it).let { m -> m.caption != null && m.caption != m.badge } }
     val contentPadding = PaddingValues(
         start = d.gutter,
         top = if (manga) d.gutter else 10.dp,
@@ -494,25 +493,10 @@ fun <T : Any> PagedMediaGrid(
     )
     val hGap = if (manga || style != CardStyle.POSTER) d.cardGap else 10.dp
     val vGap = if (manga || style != CardStyle.POSTER) d.rowGap else 16.dp
-    if (style == CardStyle.POSTER) {
-        BoxWithConstraints(modifier.fillMaxSize()) {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(posterGridColumns(maxWidth)),
-                modifier = Modifier.fillMaxSize().testTag("grid").focusRestorer(),
-                contentPadding = contentPadding,
-                horizontalArrangement = Arrangement.spacedBy(hGap),
-                verticalArrangement = Arrangement.spacedBy(vGap),
-            ) {
-                header?.let { h -> item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { h() } }
-                items(items.itemCount, key = items.itemKey { card(it).key }) { i ->
-                    items[i]?.let { item -> MediaCard(card(item), { onClick(item) }, style = style, actions = actions(item)) } ?: SkeletonCard(style)
-                }
-                if (items.loadState.append is LoadState.Loading) items(4) { SkeletonCard(style) }
-            }
-        }
-    } else {
+    val columns = if (style == CardStyle.POSTER) PosterGridCells(d.gutter * 2) else GridCells.Adaptive(cardWidth(style))
+    CompositionLocalProvider(LocalReserveCaption provides reserve) {
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(cardWidth(style)),
+            columns = columns,
             modifier = modifier.fillMaxSize().testTag("grid").focusRestorer(),
             contentPadding = contentPadding,
             horizontalArrangement = Arrangement.spacedBy(hGap),

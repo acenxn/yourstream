@@ -1,4 +1,10 @@
-## What's new in 0.16.5
+## What's new in 0.16.6
+
+- **Fixed remaining Library page UI glitches:** kept `BrowseViewModel.state` cached across tab switches so the filter bar no longer disappears and shifts the grid down when returning, delivered cached paging data immediately with `Dispatchers.Main.immediate`, eliminated skeleton flickering on empty/loading states and background Room invalidations, replaced nested `BoxWithConstraints` wrappers with zero-subcomposition `PosterGridCells`, reserved caption height evenly in grids, and matched unselected `MenuChip` icon colors to label colors in Classic mode.
+- **Adaptive Floating Ink Dock with jelly physics:** upgraded `FloatingInkDock` to share Nuvio's adaptive scroll folding (`48.dp` → `64.dp` height, `58.dp` → `28.dp` side margins, `4.dp` inset, clipped label collapse with `2.dp` icon shift), RTL-aware indexing, and draggable spring-driven jelly capsule physics while preserving the Manga ink outline, hard offset shadow, solid-ink active block, and Manga Red top notch. Now also adapts in the **Settings → Layout → Navigation bar** preview.
+- **Removed Panel Grid navigation bar:** removed `Panel Grid` from **Settings → Layout → Navigation bar** and migrated any existing `PANELS` preference automatically to **Adaptive**.
+
+### Earlier in 0.16.5
 
 - **Exact Nuvio Classic alignment, spacing & hero:** edge-to-edge full-bleed hero behind the status bar with a subtle top scrim, compact hero height so Continue Watching peeks into the first screen, tighter row rhythm (`10.dp` card gap, single-line poster titles, no dead vertical gaps), circular `32.dp` `( > )` section chevron buttons, subtle translucent `FROM TELEGRAM` pills, and refined Continue Watching wide cards with a top-right caption pill and crisp white progress bar.
 - **Nuvio liquid-glass floating navigation bar:** enabled AGSL chromatic-dispersion rim refraction and radial touch glow by default (with automatic migration from `0.16.4`), removed the muddy drop shadow behind the glass surface, matched Nuvio's `48.dp` → `64.dp` heights with `4.dp` inset and full-height touch targets, smoothed clipped label collapse with a `2.dp` icon shift, and added auto-expand when scrolling back to the top of a list.

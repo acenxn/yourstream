@@ -70,6 +70,7 @@ fun styledFilterChipColors() = if (LocalMangaStyle.current) FilterChipDefaults.f
     selectedTrailingIconColor = MaterialTheme.colorScheme.onSurface,
     containerColor = MaterialTheme.colorScheme.surfaceContainer,
     labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
 )
 
 /** Shared chip border matching Classic and Manga styles. */

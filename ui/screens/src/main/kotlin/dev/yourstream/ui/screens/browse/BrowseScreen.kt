@@ -2,6 +2,7 @@ package dev.yourstream.ui.screens.browse
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.horizontalScroll
@@ -31,10 +32,12 @@ import dev.yourstream.library.api.LibrarySort
 import dev.yourstream.library.api.WatchFilter
 import dev.yourstream.ui.core.ChipOption
 import dev.yourstream.ui.core.EmptyKind
+import dev.yourstream.ui.core.EmptyState
 import dev.yourstream.ui.core.LocalDimens
 import dev.yourstream.ui.core.PagedContent
 import dev.yourstream.ui.core.PagedMediaGrid
 import dev.yourstream.ui.core.ScreenScaffold
+import dev.yourstream.ui.core.SkeletonGrid
 import dev.yourstream.ui.core.MenuChip
 import dev.yourstream.ui.core.focusHighlight
 import dev.yourstream.ui.core.styledFilterChipBorder
@@ -58,7 +61,7 @@ fun SeriesRoute(onOpen: (OpenTarget) -> Unit, vm: SeriesViewModel = hiltViewMode
 @Composable
 fun UntitledRoute(onOpen: (OpenTarget) -> Unit, onBack: () -> Unit, vm: UntitledViewModel = hiltViewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
-    BrowseScreen(stringResource(R.string.untitled_title), EmptyKind.LIBRARY_EMPTY, state, vm.items.collectAsLazyPagingItems(), vm::onAction, onOpen, onBack = onBack,
+    BrowseScreen(stringResource(R.string.untitled_title), EmptyKind.LIBRARY_EMPTY, state, vm.items.collectAsLazyPagingItems(kotlinx.coroutines.Dispatchers.Main.immediate), vm::onAction, onOpen, onBack = onBack,
         intro = stringResource(R.string.untitled_intro))
 }
 
@@ -68,7 +71,7 @@ fun RecentlyAddedRoute(onOpen: (OpenTarget) -> Unit, vm: RecentlyAddedViewModel 
 @Composable
 private fun BrowseRoute(@StringRes title: Int, empty: EmptyKind, vm: BrowseViewModel, onOpen: (OpenTarget) -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
-    BrowseScreen(stringResource(title), empty, state, vm.items.collectAsLazyPagingItems(), vm::onAction, onOpen)
+    BrowseScreen(stringResource(title), empty, state, vm.items.collectAsLazyPagingItems(kotlinx.coroutines.Dispatchers.Main.immediate), vm::onAction, onOpen)
 }
 
 /**
@@ -85,6 +88,7 @@ fun BrowseScreen(
     val count = state.count?.takeIf { showFilters }?.let { pluralStringResource(R.plurals.titles_count, it, it) }
     val actions = tileActions({ onAction(BrowseAction.Tile(it)) }, onOpen)
     val card = tileCard()
+    val emptyKind = if (state.filters.isFiltered) EmptyKind.NO_RESULTS else empty
     ScreenScaffold(title, count = count, onBack = onBack) {
         Column(Modifier.fillMaxSize()) {
             intro?.let {
@@ -92,8 +96,21 @@ fun BrowseScreen(
                     modifier = Modifier.padding(horizontal = LocalDimens.current.gutter).padding(bottom = 8.dp).testTag("browse-intro"))
             }
             if (showFilters) FilterBar(state, onAction)
-            PagedContent(items, if (state.filters.isFiltered) EmptyKind.NO_RESULTS else empty, modifier = Modifier.weight(1f).fillMaxWidth()) { paged ->
-                PagedMediaGrid(paged, card, { onOpen(it.open) }, actions = actions)
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                PagedContent(
+                    items = items,
+                    empty = emptyKind,
+                    modifier = Modifier.fillMaxSize(),
+                    loading = {
+                        when {
+                            state.count == 0 -> EmptyState(emptyKind, Modifier.fillMaxSize())
+                            state.count == null -> Box(Modifier.fillMaxSize())
+                            else -> SkeletonGrid(modifier = Modifier.fillMaxSize())
+                        }
+                    },
+                ) { paged ->
+                    PagedMediaGrid(paged, card, { onOpen(it.open) }, actions = actions)
+                }
             }
         }
     }

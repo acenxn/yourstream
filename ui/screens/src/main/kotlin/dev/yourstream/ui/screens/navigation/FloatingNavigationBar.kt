@@ -354,7 +354,7 @@ internal fun visualNavIndex(logicalIndex: Int, count: Int, isRtl: Boolean): Int 
 internal fun logicalNavIndex(visualIndex: Int, count: Int, isRtl: Boolean): Int =
     if (visualIndex in 0 until count && isRtl) count - 1 - visualIndex else visualIndex
 
-private suspend fun PointerInputScope.detectJellyTabGestures(
+internal suspend fun PointerInputScope.detectJellyTabGestures(
     motion: JellyMotion,
     density: Float,
     count: Int,

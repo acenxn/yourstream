@@ -144,10 +144,19 @@ fun AdaptiveShell(
             val settings = dev.yourstream.ui.screens.settings.LocalAppSettings.current
             val floating = settings.layout.navStyle.floating(dev.yourstream.ui.core.LocalMangaStyle.current)
             if (floating) {
-                FloatingShell(current, pick, showBar, settings.layout.navStyle == dev.yourstream.ui.screens.settings.NavStyle.ADAPTIVE, indexing, onIndexing, content)
+                FloatingShell(
+                    current,
+                    pick,
+                    showBar,
+                    settings.layout.navStyle == dev.yourstream.ui.screens.settings.NavStyle.ADAPTIVE ||
+                        settings.layout.navStyle == dev.yourstream.ui.screens.settings.NavStyle.INK_DOCK,
+                    indexing,
+                    onIndexing,
+                    content,
+                )
                 return
             }
-            // A bar under the content on the main tabs (Panel Grid or the Material bar); other pages
+            // A bar under the content on the main tabs (Classic Material bar); other pages
             // (details, players, settings pages) use the whole screen. Nothing floats over the lists,
             // so they need no extra bottom padding (LocalBottomClearance stays 0).
             Column(Modifier.fillMaxSize().background(androidx.compose.material3.MaterialTheme.colorScheme.background)) {
@@ -243,13 +252,12 @@ private fun TvShell(current: TopLevel?, onSelect: (TopLevel) -> Unit, content: @
 
 /**
  * The phone's navigation, with the [MAIN_TABS]: the manga style's floating dock
- * ([FloatingInkDock]), its slanted strip ([MangaNavigationBar]), the glass floating pill
- * ([FloatingNavigationBar]), or a Material 3 navigation bar in the classic style. Each item is a
- * full-height tab ("tab" role, selected state for screen readers). The style is chosen in Settings →
- * Layout → Navigation bar (Adaptive: Floating Ink Dock in the manga style, the glass floating bar
- * otherwise; or Ink Dock, Always expanded, Always compact, Panel Grid, Classic). Tab names show
- * under every icon, or only under the selected one; the names stay in the accessibility tree either
- * way.
+ * ([FloatingInkDock]), the glass floating pill ([FloatingNavigationBar]), or the flat bar in
+ * the classic style. Each item is a full-height tab ("tab" role, selected state for screen
+ * readers). The style is chosen in Settings → Layout → Navigation bar (Adaptive: Floating Ink
+ * Dock in the manga style, the glass floating bar otherwise; or Ink Dock, Always expanded, Always
+ * compact, Classic). Tab names show under every icon, or only under the selected one; the names
+ * stay in the accessibility tree either way.
  *
  * The classic bar is built from M3's own container colours, elevation, insets and
  * [NavigationBarItem]s, without the 8 dp gaps `NavigationBar` puts between items (with six tabs
@@ -267,10 +275,9 @@ fun MainNavigationBar(
     val labels = settings.dockLabels
     val manga = dev.yourstream.ui.core.LocalMangaStyle.current
     // Settings → Layout → Navigation bar → Style: Adaptive, Ink Dock, Always expanded, Always
-    // compact, Panel Grid, Classic. Adaptive floats (Floating Ink Dock in the manga look).
+    // compact, Classic. Adaptive and Ink Dock float and shrink/expand while scrolling.
     when (settings.layout.navStyle) {
-        dev.yourstream.ui.screens.settings.NavStyle.INK_DOCK -> { FloatingInkDock(current, onSelect, labels, modifier); return }
-        dev.yourstream.ui.screens.settings.NavStyle.PANELS -> { MangaNavigationBar(current, onSelect, labels, modifier); return }
+        dev.yourstream.ui.screens.settings.NavStyle.INK_DOCK -> { FloatingInkDock(current, onSelect, labels, modifier, compact = compactHint); return }
         dev.yourstream.ui.screens.settings.NavStyle.EXPANDED -> { FloatingNavigationBar(current, onSelect, labels, settings.layout.navGlow, modifier, hazeState = if (manga) null else hazeState); return }
         dev.yourstream.ui.screens.settings.NavStyle.COMPACT -> { FloatingNavigationBar(current, onSelect, labels, settings.layout.navGlow, modifier, compact = true, hazeState = if (manga) null else hazeState); return }
         dev.yourstream.ui.screens.settings.NavStyle.ADAPTIVE -> {

@@ -78,29 +78,17 @@ fun SkeletonGrid(style: CardStyle = CardStyle.POSTER, modifier: Modifier = Modif
         end = d.gutter,
         bottom = d.gutter + LocalBottomClearance.current,
     )
-    val hGap = if (manga) d.cardGap else 10.dp
-    val vGap = if (manga) d.rowGap else 16.dp
-    if (style == CardStyle.POSTER) {
-        androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxSize()) {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(posterGridColumns(maxWidth)),
-                modifier = Modifier.fillMaxSize().testTag(StateTags.LOADING).semantics { contentDescription = label },
-                contentPadding = contentPadding,
-                horizontalArrangement = Arrangement.spacedBy(hGap),
-                verticalArrangement = Arrangement.spacedBy(vGap),
-                userScrollEnabled = false,
-            ) { items(18) { SkeletonCard(style) } }
-        }
-    } else {
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(d.wideCardWidth),
-            modifier = modifier.fillMaxSize().testTag(StateTags.LOADING).semantics { contentDescription = label },
-            contentPadding = contentPadding,
-            horizontalArrangement = Arrangement.spacedBy(d.cardGap),
-            verticalArrangement = Arrangement.spacedBy(d.rowGap),
-            userScrollEnabled = false,
-        ) { items(18) { SkeletonCard(style) } }
-    }
+    val hGap = if (manga || style != CardStyle.POSTER) d.cardGap else 10.dp
+    val vGap = if (manga || style != CardStyle.POSTER) d.rowGap else 16.dp
+    val columns = if (style == CardStyle.POSTER) PosterGridCells(d.gutter * 2) else GridCells.Adaptive(d.wideCardWidth)
+    LazyVerticalGrid(
+        columns = columns,
+        modifier = modifier.fillMaxSize().testTag(StateTags.LOADING).semantics { contentDescription = label },
+        contentPadding = contentPadding,
+        horizontalArrangement = Arrangement.spacedBy(hGap),
+        verticalArrangement = Arrangement.spacedBy(vGap),
+        userScrollEnabled = false,
+    ) { items(18) { SkeletonCard(style) } }
 }
 
 @Composable
