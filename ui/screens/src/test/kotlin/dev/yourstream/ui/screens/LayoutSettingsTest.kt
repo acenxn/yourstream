@@ -271,10 +271,11 @@ class LayoutSettingsTest {
     fun adaptiveBarShrinksWhileScrollingDownAndGrowsBack() {
         // Classic look, Adaptive (the default): Nuvio's floating bar over the content.
         val settings = AppSettings(style = dev.yourstream.ui.screens.settings.UiStyle.CLASSIC)
+        var currentTab by mutableStateOf(TopLevel.HOME)
         compose.setContent {
             CompositionLocalProvider(LocalAppSettings provides settings) {
                 YourStreamTheme(WindowLayout.COMPACT) {
-                    dev.yourstream.ui.screens.navigation.AdaptiveShell(WindowLayout.COMPACT, TopLevel.HOME, {}) { m ->
+                    dev.yourstream.ui.screens.navigation.AdaptiveShell(WindowLayout.COMPACT, currentTab, { currentTab = it }) { m ->
                         androidx.compose.foundation.lazy.LazyColumn(m.testTag("content")) {
                             items(60) { androidx.compose.material3.Text("Row $it", androidx.compose.ui.Modifier.padding(16.dp)) }
                         }
@@ -286,6 +287,9 @@ class LayoutSettingsTest {
         compose.onNodeWithTag("content").performTouchInput { swipeUp() }
         compose.onNodeWithTag("nav:compact").assertExists()
         compose.onNodeWithTag("nav:HOME").assertIsSelected()
+        compose.onNodeWithTag("nav:SEARCH").performClick()
+        compose.onNodeWithTag("nav:SEARCH").assertIsSelected()
+        compose.onNodeWithTag("nav:compact").assertExists()
         compose.onNodeWithTag("content").performTouchInput { swipeDown() }
         compose.onNodeWithTag("nav:expanded").assertExists()
     }

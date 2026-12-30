@@ -346,8 +346,6 @@ private fun FloatingShell(
     var compact by remember { androidx.compose.runtime.mutableStateOf(false) }
     val manga = dev.yourstream.ui.core.LocalMangaStyle.current
     val hazeState = rememberHazeState()
-    // Back to full size on another tab.
-    androidx.compose.runtime.LaunchedEffect(current) { compact = false }
     val connection = remember(adaptive) { AdaptiveBarScroll { compact = it }.takeIf { adaptive } ?: object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {} }
     val navInset = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val reduced = dev.yourstream.ui.core.LocalReducedMotion.current

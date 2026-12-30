@@ -174,7 +174,7 @@ fun SettingsRoute(
     if (page == null) SettingsScreen(host, onPage) else SettingsPageScreen(page, host, onBack)
 }
 
-private const val SOURCE_URL = "https://github.com/Deepakraj1207/yourstream"
+private const val SOURCE_URL = "https://github.com/acenxn/yourstream"
 
 /** The advanced screens reachable from Settings. */
 data class SettingsLinks(
