@@ -79,6 +79,9 @@ data class QualityInfo(
     val badge: String? get() = listOfNotNull(resolution, videoCodec).joinToString(" · ").ifEmpty { null }
 }
 
+/** Where the active video stream originates, for the unified player top island indicator. */
+enum class StreamOrigin { TELEGRAM, LOCAL, ADDON, TORRENT }
+
 /** The series' episodes, for the in-player episode list (null for movies). */
 data class EpisodesPanel(val seasons: List<SeasonTab>, val selectedSeasonId: Long?, val currentEpisodeId: Long)
 
@@ -116,6 +119,14 @@ data class PlayerUiState(
     val skipSegments: List<dev.yourstream.playback.stream.SkipSegment> = emptyList(),
     /** True when the active media can be handed off to an external player. */
     val canOpenExternal: Boolean = false,
+    /** Stream origin shown in the unified player top island. */
+    val streamOrigin: StreamOrigin? = null,
+    /** Live stream telemetry (e.g., torrent peers, download speed, and progress). */
+    val streamStatus: String? = null,
+    /** Optional frosted pill text shown below the buffering ring while preparing a stream. */
+    val statusBanner: String? = null,
+    /** Optional filename/label shown above [statusBanner]. */
+    val statusBannerTitle: String? = null,
 ) {
     val loading: Boolean get() = status == PlaybackStatus.PREPARING || status == PlaybackStatus.BUFFERING
     val ended: Boolean get() = status == PlaybackStatus.ENDED
@@ -360,6 +371,7 @@ class PlayerViewModel @Inject constructor(
             chapters = s.chapters,
             skipSegments = s.skipSegments,
             canOpenExternal = s.media != null,
+            streamOrigin = if (s.media?.localUri != null) StreamOrigin.LOCAL else StreamOrigin.TELEGRAM,
         )
 
         fun link(e: Episode) = EpisodeLink(e.label, e.title, OpenTarget.Play(e.target))

@@ -68,6 +68,8 @@ fun Timeline(
     onInteraction: () -> Unit = {},
     /** Chapter start timestamps (ms) rendered as subtle notch ticks along the progress bar. */
     chapterMarksMs: List<Long> = emptyList(),
+    /** Optional override for played track and thumb color (used by the dark-overlay player UI). */
+    accentColor: Color? = null,
 ) {
     val duration = durationMs.coerceAtLeast(1)
     var scrub by remember { mutableStateOf<Long?>(null) }
@@ -94,7 +96,7 @@ fun Timeline(
     // Key scrubbing commits after a pause, so a run of presses is one seek.
     LaunchedEffect(scrub, byKeys) { if (byKeys && scrub != null) { delay(900); commit() } }
 
-    val accent = if (LocalMangaStyle.current) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
+    val accent = accentColor ?: if (LocalMangaStyle.current) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
     val active = focused || scrub != null
     BoxWithConstraints(
         modifier

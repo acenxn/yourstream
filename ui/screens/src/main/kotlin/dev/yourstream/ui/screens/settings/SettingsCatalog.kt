@@ -68,7 +68,10 @@ enum class SettingsPage(val section: SettingsSection, @StringRes val title: Int,
 }
 
 /** Choices that open a dialog. */
-enum class SettingsDialog { SEEK, FIT, HOLD, SUBTITLE, STYLE, THEME, BUFFER, RESET, TORRENT_CONSENT, DATA_SAVER }
+enum class SettingsDialog { RESET, TORRENT_CONSENT }
+
+/** How a setting entry is arranged inside a Bento section. */
+internal enum class SettingLayout { CARD, TOGGLE_TILE, GROUPED }
 
 /** What a setting's row works with: the settings bundle, and the dialogs it may open. */
 class SettingsRows internal constructor(val host: SettingsHost, internal val open: (SettingsDialog) -> Unit) {
@@ -89,13 +92,15 @@ internal class SettingEntry(
     @StringRes val title: Int,
     val keywords: String = "",
     val shown: (SettingsHost) -> Boolean = { true },
+    val layout: SettingLayout = SettingLayout.CARD,
     val row: @Composable SettingsRows.() -> Unit,
 )
 
 internal fun entry(
     key: String, page: SettingsPage, @StringRes group: Int, @StringRes title: Int, keywords: String = "",
-    shown: (SettingsHost) -> Boolean = { true }, row: @Composable SettingsRows.() -> Unit,
-) = SettingEntry(key, page.section, page, group, title, keywords, shown, row)
+    shown: (SettingsHost) -> Boolean = { true }, layout: SettingLayout = SettingLayout.CARD,
+    row: @Composable SettingsRows.() -> Unit,
+) = SettingEntry(key, page.section, page, group, title, keywords, shown, layout, row)
 
 /** An open-source component the app is built on, and its license. */
 internal data class License(val name: String, val what: String, val license: String)
@@ -129,22 +134,35 @@ internal val SETTINGS: List<SettingEntry> = buildList {
     // ---- Appearance
     val ap = SettingsPage.APPEARANCE
     add(entry("style", ap, R.string.settings_group_display, R.string.settings_style, "manga classic look") {
-        SettingRow(stringResource(R.string.settings_style), styleLabel(prefs.style), Icons.Filled.Star, tag = "pref-style") { open(SettingsDialog.STYLE) }
+        BentoSegmentedControl(
+            title = stringResource(R.string.settings_style),
+            options = UiStyle.entries.map { BentoOption(it, styleLabel(it)) },
+            selected = prefs.style,
+            tag = "pref-style",
+        ) { change(prefs.copy(style = it)) }
     })
     add(entry("theme", ap, R.string.settings_group_display, R.string.settings_theme, "dark light night mode") {
-        SettingRow(stringResource(R.string.settings_theme), themeLabel(prefs.theme), Icons.Filled.Settings, tag = "pref-theme") { open(SettingsDialog.THEME) }
+        BentoSegmentedControl(
+            title = stringResource(R.string.settings_theme),
+            options = ThemeMode.entries.map { mode ->
+                val shortLabel = if (mode == ThemeMode.SYSTEM) stringResource(R.string.settings_theme_system_short) else themeLabel(mode)
+                BentoOption(mode, shortLabel, testLabel = themeLabel(mode))
+            },
+            selected = prefs.theme,
+            tag = "pref-theme",
+        ) { change(prefs.copy(theme = it)) }
     })
     add(entry("amoled", ap, R.string.settings_group_display, R.string.settings_amoled, "oled pure black dark") {
         SettingToggle(stringResource(R.string.settings_amoled), stringResource(R.string.settings_amoled_detail), AppIcons.Brightness, prefs.amoledBlack, "pref-amoled") {
             change(prefs.copy(amoledBlack = it))
         }
     })
-    add(entry("reduce-motion", ap, R.string.settings_group_accessibility, R.string.settings_reduce_motion, "animation motion accessibility still fade") {
+    add(entry("reduce-motion", ap, R.string.settings_group_accessibility, R.string.settings_reduce_motion, "animation motion accessibility still fade", layout = SettingLayout.TOGGLE_TILE) {
         SettingToggle(stringResource(R.string.settings_reduce_motion), stringResource(R.string.settings_reduce_motion_detail), AppIcons.Brightness, prefs.reduceMotion, "pref-reduce-motion") {
             change(prefs.copy(reduceMotion = it))
         }
     })
-    add(entry("haptics", ap, R.string.settings_group_accessibility, R.string.settings_haptics, "haptic vibration feedback touch buzz") {
+    add(entry("haptics", ap, R.string.settings_group_accessibility, R.string.settings_haptics, "haptic vibration feedback touch buzz", layout = SettingLayout.TOGGLE_TILE) {
         SettingToggle(stringResource(R.string.settings_haptics), stringResource(R.string.settings_haptics_detail), AppIcons.Volume, prefs.haptics, "pref-haptics") {
             change(prefs.copy(haptics = it))
         }
@@ -167,11 +185,11 @@ internal val SETTINGS: List<SettingEntry> = buildList {
         SettingRow(stringResource(R.string.settings_local_files), stringResource(R.string.settings_local_files_detail), Icons.AutoMirrored.Filled.List,
             tag = "settings-local-files", onClick = host.links.localFiles)
     })
-    add(entry("index-wifi", co, R.string.settings_group_indexing, R.string.settings_index_wifi, "wifi mobile data metered indexing") {
+    add(entry("index-wifi", co, R.string.settings_group_indexing, R.string.settings_index_wifi, "wifi mobile data metered indexing", layout = SettingLayout.TOGGLE_TILE) {
         SettingToggle(stringResource(R.string.settings_index_wifi), stringResource(R.string.settings_index_wifi_detail), AppIcons.Update,
             host.indexing.wifiOnly, "pref-index-wifi") { host.onIndexing(host.indexing.copy(wifiOnly = it)) }
     })
-    add(entry("index-battery", co, R.string.settings_group_indexing, R.string.settings_index_battery, "battery power low indexing") {
+    add(entry("index-battery", co, R.string.settings_group_indexing, R.string.settings_index_battery, "battery power low indexing", layout = SettingLayout.TOGGLE_TILE) {
         SettingToggle(stringResource(R.string.settings_index_battery), stringResource(R.string.settings_index_battery_detail), AppIcons.Brightness,
             host.indexing.batteryAware, "pref-index-battery") { host.onIndexing(host.indexing.copy(batteryAware = it)) }
     })
@@ -182,31 +200,48 @@ internal val SETTINGS: List<SettingEntry> = buildList {
     // ---- Playback
     val pl = SettingsPage.PLAYBACK
     add(entry("fit", pl, R.string.settings_group_player, R.string.settings_fit, "zoom stretch crop aspect") {
-        SettingRow(stringResource(R.string.settings_fit), prefs.defaultFit.label(), AppIcons.AspectRatio, tag = "pref-fit") { open(SettingsDialog.FIT) }
+        BentoSegmentedControl(
+            title = stringResource(R.string.settings_fit),
+            options = dev.yourstream.ui.screens.player.VideoFit.entries.map { BentoOption(it, it.label()) },
+            selected = prefs.defaultFit,
+            tag = "pref-fit",
+        ) { change(prefs.copy(defaultFit = it)) }
     })
-    add(entry("landscape", pl, R.string.settings_group_player, R.string.settings_landscape, "rotate orientation") {
+    add(entry("landscape", pl, R.string.settings_group_player, R.string.settings_landscape, "rotate orientation", layout = SettingLayout.TOGGLE_TILE) {
         SettingToggle(stringResource(R.string.settings_landscape), stringResource(R.string.settings_landscape_detail), AppIcons.ScreenRotation, prefs.playerLandscape, "pref-landscape") {
             change(prefs.copy(playerLandscape = it))
         }
     })
-    add(entry("pip", pl, R.string.settings_group_player, R.string.settings_pip, "pip floating window") {
+    add(entry("pip", pl, R.string.settings_group_player, R.string.settings_pip, "pip floating window", layout = SettingLayout.TOGGLE_TILE) {
         SettingToggle(stringResource(R.string.settings_pip), stringResource(R.string.settings_pip_detail), AppIcons.Episodes, prefs.pictureInPicture, "pref-pip") {
             change(prefs.copy(pictureInPicture = it))
         }
     })
-    add(entry("background", pl, R.string.settings_group_player, R.string.settings_background, "background audio screen off lock screen notification") {
+    add(entry("background", pl, R.string.settings_group_player, R.string.settings_background, "background audio screen off lock screen notification", layout = SettingLayout.TOGGLE_TILE) {
         SettingToggle(stringResource(R.string.settings_background), stringResource(R.string.settings_background_detail), AppIcons.Volume,
             prefs.backgroundPlayback, "pref-background") { change(prefs.copy(backgroundPlayback = it)) }
     })
-    add(entry("match-frame-rate", pl, R.string.settings_group_player, R.string.settings_match_frame_rate, "refresh rate frame rate fps judder 24p seamless display") {
+    add(entry("match-frame-rate", pl, R.string.settings_group_player, R.string.settings_match_frame_rate, "refresh rate frame rate fps judder 24p seamless display", layout = SettingLayout.TOGGLE_TILE) {
         SettingToggle(stringResource(R.string.settings_match_frame_rate), stringResource(R.string.settings_match_frame_rate_detail), AppIcons.Tv,
             prefs.matchFrameRate, "pref-match-frame-rate") { change(prefs.copy(matchFrameRate = it)) }
     })
     add(entry("seek", pl, R.string.settings_group_controls, R.string.settings_seek, "skip forward back double tap") {
-        SettingRow(stringResource(R.string.settings_seek), stringResource(R.string.settings_seconds, prefs.seekSeconds), AppIcons.FastForward, tag = "pref-seek") { open(SettingsDialog.SEEK) }
+        BentoSegmentedControl(
+            title = stringResource(R.string.settings_seek),
+            options = AppSettings.SEEK_OPTIONS.map {
+                BentoOption(it, stringResource(R.string.settings_seek_short, it), testLabel = stringResource(R.string.settings_seconds, it))
+            },
+            selected = prefs.seekSeconds,
+            tag = "pref-seek",
+        ) { change(prefs.copy(seekSeconds = it)) }
     })
     add(entry("hold", pl, R.string.settings_group_controls, R.string.settings_hold_speed, "speed fast long press") {
-        SettingRow(stringResource(R.string.settings_hold_speed), speedLabel(prefs.holdSpeed), AppIcons.Speed, tag = "pref-hold") { open(SettingsDialog.HOLD) }
+        BentoSegmentedControl(
+            title = stringResource(R.string.settings_hold_speed),
+            options = AppSettings.HOLD_SPEEDS.map { BentoOption(it, speedLabel(it)) },
+            selected = prefs.holdSpeed,
+            tag = "pref-hold",
+        ) { change(prefs.copy(holdSpeed = it)) }
     })
     add(entry("autoplay", pl, R.string.settings_group_up_next, R.string.settings_autoplay, "next episode binge") {
         SettingToggle(stringResource(R.string.settings_autoplay), stringResource(R.string.settings_autoplay_detail), Icons.Filled.PlayArrow, prefs.autoplayNext, "pref-autoplay") {
@@ -218,7 +253,12 @@ internal val SETTINGS: List<SettingEntry> = buildList {
             AppIcons.Audio, tag = "settings-languages", onClick = host.onLanguages)
     })
     add(entry("subtitle-size", pl, R.string.settings_languages, R.string.settings_subtitle_size, "captions text") {
-        SettingRow(stringResource(R.string.settings_subtitle_size), subtitleSizeLabel(prefs.subtitleScale), AppIcons.Subtitles, tag = "pref-subtitle-size") { open(SettingsDialog.SUBTITLE) }
+        BentoSegmentedControl(
+            title = stringResource(R.string.settings_subtitle_size),
+            options = AppSettings.SUBTITLE_SCALES.map { BentoOption(it, subtitleSizeLabel(it)) },
+            selected = prefs.subtitleScale,
+            tag = "pref-subtitle-size",
+        ) { change(prefs.copy(subtitleScale = it)) }
     })
     add(entry("subtitle-box", pl, R.string.settings_languages, R.string.settings_subtitle_box, "captions background outline") {
         SettingToggle(stringResource(R.string.settings_subtitle_box), stringResource(R.string.settings_subtitle_box_detail), AppIcons.Subtitles, prefs.subtitleBox, "pref-subtitle-box") {
@@ -241,12 +281,31 @@ internal val SETTINGS: List<SettingEntry> = buildList {
         }
     })
     add(entry("data-saver", pl, R.string.settings_group_streaming, R.string.settings_data_saver, "data saver mobile data low data usage smaller version storage") {
-        SettingRow(stringResource(R.string.settings_data_saver), dataSaverSummary(prefs.dataSaver), AppIcons.Speed,
-            tag = "pref-data-saver") { open(SettingsDialog.DATA_SAVER) }
+        BentoSegmentedControl(
+            title = stringResource(R.string.settings_data_saver),
+            supporting = dataSaverSummary(prefs.dataSaver),
+            options = dev.yourstream.playback.stream.DataSaver.Mode.entries.map { mode ->
+                val shortLabel = if (mode == dev.yourstream.playback.stream.DataSaver.Mode.MOBILE_DATA) {
+                    stringResource(R.string.settings_data_saver_mobile_short)
+                } else {
+                    dataSaverLabel(mode)
+                }
+                BentoOption(mode, shortLabel, testLabel = dataSaverLabel(mode))
+            },
+            selected = prefs.dataSaver,
+            tag = "pref-data-saver",
+        ) { change(prefs.copy(dataSaver = it)) }
     })
     add(entry("buffer", pl, R.string.settings_group_streaming, R.string.settings_buffer, "cache buffering preload") {
-        SettingRow(stringResource(R.string.settings_buffer), stringResource(R.string.settings_buffer_value, bufferLabel(prefs.streamBufferSeconds)), AppIcons.Speed,
-            tag = "pref-buffer") { open(SettingsDialog.BUFFER) }
+        BentoSegmentedControl(
+            title = stringResource(R.string.settings_buffer),
+            supporting = stringResource(R.string.settings_buffer_value, bufferLabel(prefs.streamBufferSeconds)),
+            options = AppSettings.BUFFER_OPTIONS.map { sec ->
+                BentoOption(sec, bufferShortLabel(sec), testLabel = bufferLabel(sec))
+            },
+            selected = prefs.streamBufferSeconds,
+            tag = "pref-buffer",
+        ) { change(prefs.copy(streamBufferSeconds = it)) }
     })
     add(entry("torrents", pl, R.string.settings_group_streaming, R.string.settings_torrents, "p2p bittorrent magnet peers") {
         SettingToggle(stringResource(R.string.settings_torrents), stringResource(R.string.settings_torrents_detail), AppIcons.Update, prefs.torrentStreaming, "pref-torrents") {
@@ -317,7 +376,7 @@ internal val SETTINGS: List<SettingEntry> = buildList {
         SettingRow(stringResource(R.string.settings_source), stringResource(R.string.settings_source_detail), Icons.Filled.Share, onClick = host.onSourceCode)
     })
     LICENSES.forEachIndexed { i, l ->
-        add(entry("license-$i", ab, R.string.settings_group_licenses, R.string.settings_group_licenses, "license licence open source ${l.name} ${l.what}") {
+        add(entry("license-$i", ab, R.string.settings_group_licenses, R.string.settings_group_licenses, "license licence open source ${l.name} ${l.what}", layout = SettingLayout.GROUPED) {
             SettingRow(l.name, "${l.what} · ${l.license}", null)
         })
     }
@@ -332,6 +391,26 @@ internal fun pageSummary(page: SettingsPage, host: SettingsHost): String = when 
         .joinToString(" · ")
     SettingsPage.ABOUT -> host.updateLine ?: host.appVersion?.let { stringResource(R.string.settings_version, it) } ?: stringResource(page.detail)
     else -> layoutSummary(page, host) ?: stringResource(page.detail)
+}
+
+/** Compact live summary strip shown at the top of each Bento option sub-page. */
+@Composable
+internal fun pageHeaderSummary(page: SettingsPage, host: SettingsHost): String = when (page) {
+    SettingsPage.PLAYBACK -> listOf(
+        host.prefs.defaultFit.label(),
+        stringResource(R.string.settings_seek_short, host.prefs.seekSeconds),
+        speedLabel(host.prefs.holdSpeed),
+        subtitleSizeLabel(host.prefs.subtitleScale),
+    ).joinToString(" · ")
+    SettingsPage.INTEGRATIONS -> listOf(
+        "TMDB",
+        stringResource(if (host.prefs.secureDns || host.prefs.secureDnsFallback) R.string.settings_pill_doh_on else R.string.settings_pill_direct),
+    ).joinToString(" · ")
+    SettingsPage.LAYOUT -> listOf(
+        navStyleLabel(host.prefs.layout.navStyle),
+        posterWidthLabel(host.prefs.layout.posterWidth),
+    ).joinToString(" · ")
+    else -> pageSummary(page, host)
 }
 
 @Composable
@@ -353,6 +432,15 @@ internal fun speedLabel(s: Float) = (if (s % 1f == 0f) s.toInt().toString() else
 @Composable
 internal fun bufferLabel(seconds: Int): String =
     if (seconds < 60) stringResource(R.string.settings_seconds, seconds) else pluralStringResource(R.plurals.settings_minutes, seconds / 60, seconds / 60)
+
+@Composable
+internal fun bufferShortLabel(seconds: Int): String = when (seconds) {
+    30 -> stringResource(R.string.settings_buffer_30s)
+    60 -> stringResource(R.string.settings_buffer_1m)
+    120 -> stringResource(R.string.settings_buffer_2m)
+    300 -> stringResource(R.string.settings_buffer_5m)
+    else -> bufferLabel(seconds)
+}
 
 
 @Composable

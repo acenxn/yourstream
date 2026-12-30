@@ -945,4 +945,39 @@
     <string name="player_pill_external">External</string>
     <string name="player_open_external">Open in external player</string>
     <string name="player_no_external_app">No external video player found.</string>
+    <!-- Bento Control Deck settings -->
+    <string name="settings_search_close">Close search</string>
+    <string name="settings_pill_sync_on">Sync on</string>
+    <string name="settings_pill_sync_off">Sync off</string>
+    <string name="settings_pill_amoled">AMOLED</string>
+    <string name="settings_pill_seek">%1$ds skip</string>
+    <string name="settings_pill_hold">%1$s hold</string>
+    <string name="settings_pill_frame_sync">Frame sync</string>
+    <string name="settings_pill_ffmpeg">FFmpeg</string>
+    <string name="settings_pill_dv_fallback">DV fallback</string>
+    <string name="settings_pill_doh_on">DoH on</string>
+    <string name="settings_pill_direct">Direct</string>
+    <string name="settings_pill_on">ON</string>
+    <string name="settings_pill_off">OFF</string>
+    <string name="settings_sync_short_on">Saved Messages</string>
+    <string name="settings_sync_short_off">This device only</string>
+    <string name="settings_stats_short">Stats</string>
+    <string name="settings_stats_tile_detail">History</string>
+    <string name="settings_advanced_tile_detail">Storage · Reset</string>
+    <string name="settings_theme_system_short">System</string>
+    <string name="settings_data_saver_mobile_short">Mobile data</string>
+    <string name="settings_seek_short">%1$ds</string>
+    <string name="settings_buffer_30s">30s</string>
+    <string name="settings_buffer_1m">1m</string>
+    <string name="settings_buffer_2m">2m</string>
+    <string name="settings_buffer_5m">5m</string>
+    <!-- Unified Liquid Glass Split-Islands player -->
+    <string name="player_origin_telegram">Telegram</string>
+    <string name="player_origin_local">On device</string>
+    <string name="player_origin_addon">Add-on</string>
+    <string name="player_origin_torrent">Torrent</string>
+    <string name="player_seek_short_back">−%1$ds</string>
+    <string name="player_seek_short_forward">+%1$ds</string>
+    <string name="player_prev_short">Prev</string>
+    <string name="player_next_short">Next</string>
 </resources>

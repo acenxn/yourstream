@@ -229,6 +229,11 @@ class ScreenshotTest {
     }
 
     @Test @Config(qualifiers = "w411dp-h891dp-xxhdpi")
+    fun phoneSettingsPlaybackClassic() = shot("phone-settings-playback-classic", WindowLayout.COMPACT, null, dark = true, manga = false) {
+        dev.yourstream.ui.screens.settings.SettingsPageScreen(dev.yourstream.ui.screens.settings.SettingsPage.PLAYBACK, settingsHost("0.10.0"), {})
+    }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-xxhdpi")
     fun phoneSettingsLayout() = shot("phone-settings-layout", WindowLayout.COMPACT, null, dark = false, manga = false) {
         dev.yourstream.ui.screens.settings.SettingsPageScreen(dev.yourstream.ui.screens.settings.SettingsPage.LAYOUT, settingsHost("0.10.0"), {})
     }
@@ -334,6 +339,7 @@ class ScreenshotTest {
         episodes = dev.yourstream.ui.screens.player.EpisodesPanel(
             listOf(dev.yourstream.ui.screens.episodes.SeasonTab(1, "Season 1"), dev.yourstream.ui.screens.episodes.SeasonTab(2, "Season 2")), 1, 6,
         ),
+        streamOrigin = dev.yourstream.ui.screens.player.StreamOrigin.TELEGRAM,
     )
     private val playerEpisodes = listOf("And Then There Were 10", "Washington B.C.", "The Krakken", "Permanent Retirement", "Hunted", "Tourist Trap", "Kevin 11", "The Alliance")
         .mapIndexed { i, t ->
@@ -363,6 +369,30 @@ class ScreenshotTest {
 
     @Test @Config(qualifiers = "w891dp-h411dp-xxhdpi")
     fun phonePlayer() = playerShot("phone-player", WindowLayout.COMPACT, playerState)
+
+    @Test @Config(qualifiers = "w891dp-h411dp-xxhdpi")
+    fun phonePlayerStream() = playerShot(
+        "phone-player-stream",
+        WindowLayout.COMPACT,
+        dev.yourstream.ui.screens.player.PlayerUiState(
+            title = "Vikram",
+            status = dev.yourstream.playback.media3.PlaybackStatus.READY,
+            isPlaying = false,
+            positionMs = 463_000,
+            durationMs = 1_320_000,
+            bufferedMs = 640_000,
+            quality = dev.yourstream.ui.screens.player.QualityInfo("1080p", "1920 × 1080", "HEVC"),
+            audio = listOf(
+                dev.yourstream.ui.screens.player.TrackOption("0:0", "Tamil · 5.1"),
+                dev.yourstream.ui.screens.player.TrackOption("0:1", "English · Stereo"),
+            ),
+            selectedAudio = "0:0",
+            subtitles = listOf(dev.yourstream.ui.screens.player.TrackOption("1:0", "English")),
+            selectedSubtitle = "1:0",
+            streamOrigin = dev.yourstream.ui.screens.player.StreamOrigin.TORRENT,
+            streamStatus = "18 peers · 4.2 MB/s · 34%",
+        ),
+    )
 
     @Test @Config(qualifiers = "w891dp-h411dp-xxhdpi")
     fun phonePlayerBuffering() = playerShot("phone-player-buffering", WindowLayout.COMPACT,

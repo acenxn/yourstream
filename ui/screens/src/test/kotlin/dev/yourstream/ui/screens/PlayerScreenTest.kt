@@ -399,4 +399,78 @@ class PlayerScreenTest {
         compose.onNodeWithTag("error-external").performClick()
         assertEquals(2, externalCalls)
     }
+
+    @Test
+    fun unifiedStreamPlayerUsesSplitIslandsAndMapsTorrentState() {
+        val streamState = dev.yourstream.ui.screens.addon.StreamPlayerState(
+            playing = false,
+            buffering = false,
+            positionMs = 60_000L,
+            durationMs = 1_320_000L,
+            bufferedMs = 240_000L,
+            speed = 1f,
+            quality = QualityInfo("1080p", "1920 × 1080", "HEVC"),
+            audio = listOf(
+                dev.yourstream.ui.screens.addon.StreamTrack(0, 0, "Tamil · 5.1", true),
+                dev.yourstream.ui.screens.addon.StreamTrack(0, 1, "English · Stereo", false),
+            ),
+            subtitles = listOf(
+                dev.yourstream.ui.screens.addon.StreamTrack(1, 0, "English", true),
+            ),
+            torrent = dev.yourstream.playback.torrent.TorrentStats(
+                phase = dev.yourstream.playback.torrent.TorrentPhase.METADATA,
+                peers = 18,
+                downloadBps = 4_400_000L,
+                fileName = "Vikram.2022.1080p.mkv",
+            ),
+        )
+        val mapped = dev.yourstream.ui.screens.addon.toPlayerUiState(
+            state = streamState,
+            title = "Vikram",
+            subtitle = null,
+            isTorrent = true,
+            canOpenExternal = false,
+            streamStatus = "18 peers · 4.2 MB/s · 12%",
+            statusBanner = "Finding peers · 18 peers",
+            statusBannerTitle = "Vikram.2022.1080p.mkv",
+        )
+        assertEquals(dev.yourstream.ui.screens.player.StreamOrigin.TORRENT, mapped.streamOrigin)
+        assertEquals(PlaybackStatus.BUFFERING, mapped.status)
+        assertEquals("0:0", mapped.selectedAudio)
+        assertEquals("1:0", mapped.selectedSubtitle)
+        assertEquals(false, mapped.canOpenExternal)
+
+        val addonMapped = dev.yourstream.ui.screens.addon.toPlayerUiState(
+            state = streamState.copy(torrent = null),
+            title = "Vikram",
+            subtitle = null,
+            isTorrent = false,
+            canOpenExternal = true,
+        )
+        assertEquals(dev.yourstream.ui.screens.player.StreamOrigin.ADDON, addonMapped.streamOrigin)
+        assertEquals(PlaybackStatus.READY, addonMapped.status)
+        assertEquals(true, addonMapped.canOpenExternal)
+
+        compose.setContent {
+            YourStreamTheme(WindowLayout.COMPACT) {
+                PlayerScreen(mapped, { actions += it }, { backs++ }, {}, onRotate = {}, onFit = {}) {
+                    Box(Modifier.fillMaxSize().testTag("surface"))
+                }
+            }
+        }
+        compose.onNodeWithTag("stream-torrent-line").assertTextContains("18 peers · 4.2 MB/s · 12%")
+        compose.onNodeWithTag("stream-torrent-status").assertTextContains("Finding peers · 18 peers", substring = true)
+        compose.onNodeWithTag("quality-badge").assertTextContains("1080p · HEVC")
+        // Duration pill toggles remaining vs total time.
+        compose.onNodeWithTag("duration").assertTextContains("−21:00")
+        compose.onNodeWithTag("duration").performClick()
+        compose.onNodeWithTag("duration").assertTextContains("22:00")
+        // Unified track panels work on add-on/torrent streams.
+        compose.onNodeWithTag("audio").performClick()
+        compose.onNodeWithTag("option:English · Stereo").performClick()
+        assertEquals(PlayerAction.SelectAudio("0:1"), actions.last())
+        compose.onNodeWithTag("subtitles").performClick()
+        compose.onNodeWithTag("option:Off").performClick()
+        assertEquals(PlayerAction.SelectSubtitle(null), actions.last())
+    }
 }

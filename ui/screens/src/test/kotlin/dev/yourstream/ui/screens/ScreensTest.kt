@@ -306,9 +306,10 @@ class ScreensTest {
     fun dataSaverIsChosenInSettings() {
         var prefs by androidx.compose.runtime.mutableStateOf(dev.yourstream.ui.screens.settings.AppSettings())
         set { SettingsScreen(SettingsHost(SettingsUiState("Asha", true, 3, ""), "1.2.0", prefs = prefs, onPrefs = { prefs = it })) }
+        compose.onNodeWithTag("settings-search-toggle").performClick()
         compose.onNodeWithTag("settings-search").performTextInput("mobile data")
+        compose.onNodeWithTag("settings").performScrollToNode(hasTestTag("pref-data-saver"))
         compose.onNodeWithText("Off · plays the smallest version", substring = true).assertExists()
-        compose.onNodeWithTag("pref-data-saver").performClick()
         compose.onNodeWithTag("choice:On mobile data").performClick()
         assertEquals(dev.yourstream.playback.stream.DataSaver.Mode.MOBILE_DATA, prefs.dataSaver)
         compose.onNodeWithText("On mobile data · plays the smallest version", substring = true).assertExists()
@@ -318,6 +319,7 @@ class ScreensTest {
     fun settingsSearchFindsAndChangesASettingInPlace() {
         var prefs by androidx.compose.runtime.mutableStateOf(dev.yourstream.ui.screens.settings.AppSettings())
         set { SettingsScreen(SettingsHost(SettingsUiState("Asha", true, 3, ""), "1.2.0", prefs = prefs, onPrefs = { prefs = it })) }
+        compose.onNodeWithTag("settings-search-toggle").performClick()
         compose.onNodeWithTag("settings-search").performTextInput("amoled")
         compose.onNodeWithTag("pref-amoled").performClick()
         assertEquals(true, prefs.amoledBlack)
@@ -336,14 +338,12 @@ class ScreensTest {
         compose.onNodeWithTag("pref-autoplay").performClick()
         assertEquals(false, prefs.autoplayNext)
         compose.onNodeWithTag("settings").performScrollToNode(hasTestTag("pref-seek"))
-        compose.onNodeWithTag("pref-seek").performClick()
         compose.onNodeWithTag("choice:30 seconds").performClick()
         assertEquals(30, prefs.seekSeconds)
         compose.onNodeWithTag("settings").performScrollToNode(hasTestTag("settings-languages"))
         compose.onNodeWithTag("settings-languages").performClick()
         assertEquals(1, languages)
         compose.onNodeWithTag("settings").performScrollToNode(hasTestTag("pref-buffer"))
-        compose.onNodeWithTag("pref-buffer").performClick()
         compose.onNodeWithTag("choice:5 minutes").performClick()
         assertEquals(300, prefs.streamBufferSeconds)
         compose.onNodeWithTag("settings").performScrollToNode(hasTestTag("pref-match-frame-rate"))
@@ -364,7 +364,6 @@ class ScreensTest {
         val host = { SettingsHost(SettingsUiState("Asha", true, 3, ""), "1.2.0", prefs = prefs, onPrefs = { prefs = it }, onReset = { resets++ }) }
         var page by androidx.compose.runtime.mutableStateOf(SettingsPage.APPEARANCE)
         set { SettingsPageScreen(page, host(), {}) }
-        compose.onNodeWithTag("pref-theme").performClick()
         compose.onNodeWithTag("choice:Dark").performClick()
         assertEquals(dev.yourstream.ui.screens.settings.ThemeMode.DARK, prefs.theme)
         compose.onNodeWithTag("settings").performScrollToNode(hasTestTag("pref-reduce-motion"))
@@ -385,6 +384,69 @@ class ScreensTest {
         compose.onNodeWithTag("pref-reset").performClick()
         compose.onNodeWithTag("reset-confirm").performClick()
         assertEquals(1, resets)
+    }
+
+    @Test
+    fun settingsBentoDeckShowsTilesInlineControlsAndToggleGrid() {
+        var prefs by androidx.compose.runtime.mutableStateOf(dev.yourstream.ui.screens.settings.AppSettings())
+        var page by androidx.compose.runtime.mutableStateOf<SettingsPage?>(null)
+        set {
+            val host = SettingsHost(
+                SettingsUiState("Asha", true, 3, "Tamil"),
+                "0.16.6",
+                prefs = prefs,
+                onPrefs = { prefs = it },
+                links = dev.yourstream.ui.screens.settings.SettingsLinks(stats = {}, sync = {}, storage = {}),
+            )
+            if (page == null) SettingsScreen(host) { page = it }
+            else SettingsPageScreen(page!!, host) { page = null }
+        }
+        // Hub renders modular Bento tiles and keeps all touch targets >= 48 dp.
+        compose.onNodeWithTag("settings-search").assertDoesNotExist()
+        for (tag in listOf(
+            "settings-page:APPEARANCE",
+            "settings-page:LAYOUT",
+            "settings-page:PLAYBACK",
+            "settings-page:CONTENT",
+            "settings-page:INTEGRATIONS",
+            "settings-sync",
+            "settings-clear-cache",
+            "settings-stats",
+            "settings-page:ADVANCED",
+            "settings-page:ABOUT",
+        )) {
+            compose.onNodeWithTag("settings").performScrollToNode(hasTestTag(tag))
+            compose.onNodeWithTag(tag).assertExists()
+        }
+        assertTouchTargets()
+
+        // Search toggles open and closed from top-right button.
+        compose.onNodeWithTag("settings-search-toggle").performClick()
+        compose.onNodeWithTag("settings-search").assertExists()
+        compose.onNodeWithTag("settings-search-toggle").performClick()
+        compose.onNodeWithTag("settings-search").assertDoesNotExist()
+
+        // Playback sub-page renders inline segmented selectors and 2x2 toggle tiles.
+        compose.onNodeWithTag("settings").performScrollToNode(hasTestTag("settings-page:PLAYBACK"))
+        compose.onNodeWithTag("settings-page:PLAYBACK").performClick()
+        compose.onNodeWithTag("settings").performScrollToNode(hasTestTag("pref-fit"))
+        compose.onNodeWithTag("pref-fit").assertExists()
+        compose.onNodeWithTag("choice:Zoom").performClick()
+        assertEquals(dev.yourstream.ui.screens.player.VideoFit.ZOOM, prefs.defaultFit)
+        for (toggle in listOf("pref-landscape", "pref-pip", "pref-background", "pref-match-frame-rate")) {
+            compose.onNodeWithTag("settings").performScrollToNode(hasTestTag(toggle))
+            compose.onNodeWithTag(toggle).performClick()
+        }
+        assertEquals(false, prefs.playerLandscape)
+        assertEquals(false, prefs.pictureInPicture)
+        assertEquals(false, prefs.backgroundPlayback)
+        assertEquals(false, prefs.matchFrameRate)
+        compose.onNodeWithTag("settings").performScrollToNode(hasTestTag("pref-seek"))
+        compose.onNodeWithTag("choice:15 seconds").performClick()
+        assertEquals(15, prefs.seekSeconds)
+        compose.onNodeWithTag("settings").performScrollToNode(hasTestTag("pref-hold"))
+        compose.onNodeWithTag("choice:3×").performClick()
+        assertEquals(3f, prefs.holdSpeed)
     }
 
     @Test

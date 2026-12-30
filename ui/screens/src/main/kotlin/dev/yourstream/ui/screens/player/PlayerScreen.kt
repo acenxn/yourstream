@@ -15,7 +15,9 @@ import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
@@ -26,6 +28,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -41,6 +44,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
@@ -54,12 +58,16 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.draw.clip
+import dev.yourstream.ui.core.LocalMangaStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -304,7 +312,10 @@ fun PlayerScreen(
     // Focus follows what is on screen: the play button with the controls, else the screen itself
     // (so the remote still reaches it), a panel's own focus while one is open.
     LaunchedEffect(controls, panel, state.error == null) {
-        if (panel == null && state.error == null) runCatching { if (controls) playFocus.requestFocus() else rootFocus.requestFocus() }
+        if (panel == null && state.error == null) {
+            if (controls && tv) androidx.compose.runtime.withFrameNanos { }
+            runCatching { if (controls) playFocus.requestFocus() else rootFocus.requestFocus() }
+        }
     }
     LaunchedEffect(flash) { if (flash != null) { delay(700); flash = null } }
     LaunchedEffect(state.ended) { if (state.ended) poke() }
@@ -438,17 +449,51 @@ fun PlayerScreen(
         // Buffering: one ring in the middle of the screen, drawn above the controls. With the
         // controls up it circles the Play button (reported: a spinner showed behind Play).
         if (showSpinner) Buffering(Modifier.align(Alignment.Center), aroundPlay = controls && !tv)
+        if (showSpinner && state.statusBanner != null) {
+            GlassIsland(
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(top = 148.dp, start = 24.dp, end = 24.dp)
+                    .semantics(mergeDescendants = true) {}
+                    .testTag("stream-torrent-status"),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    state.statusBannerTitle?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.72f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 360.dp),
+                        )
+                    }
+                    Text(
+                        state.statusBanner,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
         PlayerHintBubble(hint, onDone = { if (speedBeforeHold == null) hint = null }, Modifier.align(Alignment.Center))
 
         state.recovery?.let { r ->
-            Surface(
-                color = Color.Black.copy(alpha = 0.7f), shape = MaterialTheme.shapes.small,
+            GlassIsland(
+                shape = CircleShape,
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = if (controls) 88.dp else 24.dp)
                     .semantics { liveRegion = LiveRegionMode.Polite },
             ) {
                 // The controller's wording is technical; the common case gets a plain sentence.
                 val text = if (r == "waiting for network") stringResource(R.string.player_waiting_network) else r
-                Text(text, color = Color.White, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp).testTag("recovery"))
+                Text(text, color = Color.White, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp).testTag("recovery"))
             }
         }
 
@@ -460,10 +505,10 @@ fun PlayerScreen(
         val showUpNext = next != null && !upNextDismissed && state.error == null && (state.ended || nearEnd)
         if (showUpNext) {
             UpNext(
-                next!!, countdown = state.ended && settings.autoplayNext,
+                next, countdown = state.ended && settings.autoplayNext,
                 onPlay = { onPlay(next.play) },
                 onCancel = { upNextDismissed = true; poke() },
-                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = if (controls) 168.dp else 32.dp),
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = if (controls) 144.dp else 28.dp),
             )
         }
 
@@ -479,15 +524,15 @@ fun PlayerScreen(
                     dev.yourstream.playback.stream.SkipKind.CREDITS -> R.string.player_skip_credits
                 },
             )
-            val manga = dev.yourstream.ui.core.LocalMangaStyle.current
+            val manga = LocalMangaStyle.current
             val skipShape = if (manga) MaterialTheme.shapes.medium else CircleShape
             Surface(
                 shape = skipShape,
                 color = if (manga) Color.Black.copy(alpha = 0.80f) else Color.White,
                 contentColor = if (manga) Color.White else Color.Black,
-                border = if (manga) androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)) else null,
+                border = if (manga) BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)) else null,
                 modifier = Modifier.align(Alignment.BottomEnd)
-                    .padding(end = 24.dp, bottom = if (controls) 168.dp else 32.dp),
+                    .padding(end = 24.dp, bottom = if (controls) 144.dp else 28.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Row(
@@ -579,8 +624,18 @@ private fun Buffering(modifier: Modifier, aroundPlay: Boolean = false) {
     }
 }
 
-private val TopScrim = Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.75f), Color.Transparent))
-private val BottomScrim = Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)))
+private val TopScrim = Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent))
+private val BottomScrim = Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)))
+
+@Composable
+private fun originLabel(origin: StreamOrigin): String = stringResource(
+    when (origin) {
+        StreamOrigin.TELEGRAM -> R.string.player_origin_telegram
+        StreamOrigin.LOCAL -> R.string.player_origin_local
+        StreamOrigin.ADDON -> R.string.player_origin_addon
+        StreamOrigin.TORRENT -> R.string.player_origin_torrent
+    },
+)
 
 @Composable
 private fun Controls(
@@ -600,16 +655,11 @@ private fun Controls(
     onLock: (() -> Unit)? = null,
     onExternal: (() -> Unit)? = null,
 ) {
-    val seekStepMs = dev.yourstream.ui.screens.settings.LocalAppSettings.current.seekMs
-    val seekSeconds = dev.yourstream.ui.screens.settings.LocalAppSettings.current.seekSeconds
-    // One edge for everything: the title, the resume note, the times, the timeline and the
-    // buttons all start and end on the same gutter. Icon buttons (48 dp, icon 24 dp) sit 12 dp
-    // further out, so their icons line up with that edge too.
-    val gutter = if (tv) 48.dp else if (compact) 20.dp else 28.dp
-    val iconInset = 12.dp
-    // Landscape phones: the controls keep clear of the camera cutout and the gesture area, with
-    // the same margin on both sides so they stay centred on the screen. The shading behind them
-    // still reaches the edges (reported: a bright strip beside the cutout).
+    val settings = dev.yourstream.ui.screens.settings.LocalAppSettings.current
+    val seekStepMs = settings.seekMs
+    val seekSeconds = settings.seekSeconds
+    var showRemaining by rememberSaveable { mutableStateOf(true) }
+    val gutter = if (tv) 48.dp else if (compact) 16.dp else 24.dp
     val insets = androidx.compose.foundation.layout.WindowInsets.displayCutout
         .union(androidx.compose.foundation.layout.WindowInsets.navigationBars)
         .union(androidx.compose.foundation.layout.WindowInsets.statusBars).asPaddingValues()
@@ -618,41 +668,120 @@ private fun Controls(
     val topInset = if (tv) 0.dp else insets.calculateTopPadding()
     val bottomInset = if (tv) 0.dp else insets.calculateBottomPadding()
     val edge = gutter + side
+
+    val metaLine = listOfNotNull(
+        state.subtitle,
+        state.streamStatus ?: state.streamOrigin?.let { originLabel(it) },
+    ).joinToString(" · ").ifEmpty { null }
+
     Box(Modifier.fillMaxSize().testTag("player-controls")) {
-        // Top: back, title, quality, lock, rotate; the resume note under the title.
-        Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().background(TopScrim).padding(top = (if (tv) 27.dp else 8.dp) + topInset, bottom = 16.dp)) {
+        // Top: floating frosted Title Island (left) and Utility Island (right).
+        Column(
+            Modifier.align(Alignment.TopCenter).fillMaxWidth().background(TopScrim)
+                .padding(top = (if (tv) 24.dp else 10.dp) + topInset, bottom = 16.dp),
+        ) {
             Row(
-                Modifier.fillMaxWidth().padding(start = if (tv) edge else edge - iconInset, end = if (tv) edge else edge - iconInset).heightIn(min = 56.dp).testTag("player-top"),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+                Modifier.fillMaxWidth().padding(horizontal = edge).heightIn(min = 56.dp).testTag("player-top"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                if (!tv) {
-                    IconButton(onClick = onBack, modifier = Modifier.focusHighlight().testTag("player-back")) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.player_back), tint = Color.White)
-                    }
-                }
-                Column(Modifier.weight(1f).padding(start = if (tv) 0.dp else 4.dp)) {
-                    Text(state.title, color = Color.White, style = if (tv) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
-                    state.subtitle?.let { Text(it, color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                }
-                state.quality?.badge?.let { b ->
-                    // A pill like the others, with a 48 dp touch target.
-                    Box(
-                        Modifier.padding(horizontal = 4.dp).heightIn(min = 48.dp)
-                            .focusHighlight(CircleShape)
-                            .clickable(role = Role.Button) { openPanel(PlayerPanel.INFO) }
-                            .testTag("quality-badge"),
-                        contentAlignment = Alignment.Center,
+                GlassIsland(
+                    modifier = Modifier.weight(1f, fill = false).padding(end = 10.dp),
+                    shape = CircleShape,
+                ) {
+                    Row(
+                        Modifier.padding(start = if (tv) 18.dp else 4.dp, end = 18.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.15f), contentColor = Color.White) {
-                            Text(b, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+                        if (!tv) {
+                            IconButton(
+                                onClick = onBack,
+                                modifier = Modifier.size(48.dp).focusHighlight(CircleShape).testTag("player-back"),
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.player_back), tint = Color.White)
+                            }
+                        }
+                        Column(
+                            Modifier.padding(start = if (tv) 0.dp else 2.dp),
+                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                Text(
+                                    state.title,
+                                    color = Color.White,
+                                    style = if (tv) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false).semantics { heading() },
+                                )
+                                state.streamOrigin?.let { origin ->
+                                    Box(Modifier.size(7.dp).background(originDotColor(origin), CircleShape))
+                                }
+                            }
+                            metaLine?.let { line ->
+                                Text(
+                                    line,
+                                    color = Color.White.copy(alpha = 0.72f),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = if (state.streamStatus != null) Modifier.testTag("stream-torrent-line") else Modifier,
+                                )
+                            }
                         }
                     }
                 }
-                onLock?.let { LockButton(it) }
-                onRotate?.let { rotate ->
-                    IconButton(onClick = rotate, modifier = Modifier.focusHighlight().testTag("rotate")) {
-                        Icon(AppIcons.ScreenRotation, stringResource(R.string.player_rotate), tint = Color.White)
+                GlassIsland(shape = CircleShape) {
+                    Row(
+                        Modifier.padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val badge = state.quality?.badge
+                        if (badge != null) {
+                            Box(
+                                Modifier.heightIn(min = 48.dp).padding(start = 4.dp)
+                                    .clip(CircleShape)
+                                    .focusHighlight(CircleShape)
+                                    .clickable(role = Role.Button) { openPanel(PlayerPanel.INFO) }
+                                    .testTag("quality-badge"),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color.White.copy(alpha = 0.14f),
+                                    contentColor = Color.White,
+                                ) {
+                                    Row(
+                                        Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(Icons.Filled.Info, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Text(badge, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                    }
+                                }
+                            }
+                        } else {
+                            IconButton(
+                                onClick = { openPanel(PlayerPanel.INFO) },
+                                modifier = Modifier.size(48.dp).focusHighlight(CircleShape).testTag("info"),
+                            ) {
+                                Icon(Icons.Filled.Info, stringResource(R.string.player_quality), tint = Color.White, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                        onLock?.let { LockButton(it) }
+                        onRotate?.let { rotate ->
+                            IconButton(
+                                onClick = rotate,
+                                modifier = Modifier.size(48.dp).focusHighlight(CircleShape).testTag("rotate"),
+                            ) {
+                                Icon(AppIcons.ScreenRotation, stringResource(R.string.player_rotate), tint = Color.White, modifier = Modifier.size(20.dp))
+                            }
+                        }
                     }
                 }
             }
@@ -661,115 +790,204 @@ private fun Controls(
             }
         }
 
-        // Centre: rewind, play, forward on one line, play exactly in the middle.
+        // Center: frosted circular seek buttons framing a halo white Play/Pause disc (hidden on TV).
         if (!tv) {
-            Row(Modifier.align(Alignment.Center).testTag("player-center"), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(if (compact) 40.dp else 64.dp)) {
-                SeekButton(AppIcons.FastRewind, stringResource(R.string.player_rewind), "−$seekSeconds", "rewind") { seek(-seekStepMs) }
-                Box(Modifier.size(80.dp), contentAlignment = Alignment.Center) {
-                    PlayPause(state, 80.dp, playFocus, onAction)
+            Row(
+                Modifier.align(Alignment.Center).testTag("player-center"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (compact) 28.dp else 44.dp),
+            ) {
+                SeekButton(
+                    icon = AppIcons.FastRewind,
+                    label = stringResource(R.string.player_rewind),
+                    amount = stringResource(R.string.player_seek_short_back, seekSeconds),
+                    tag = "rewind",
+                ) { seek(-seekStepMs) }
+                Box(Modifier.size(92.dp), contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier.size(88.dp)
+                            .background(GlassHaloFill, CircleShape)
+                            .border(1.dp, glassRimBrush(), CircleShape),
+                    )
+                    PlayPause(state, 76.dp, playFocus, onAction)
                 }
-                SeekButton(AppIcons.FastForward, stringResource(R.string.player_forward), "+$seekSeconds", "forward") { seek(seekStepMs) }
+                SeekButton(
+                    icon = AppIcons.FastForward,
+                    label = stringResource(R.string.player_forward),
+                    amount = stringResource(R.string.player_seek_short_forward, seekSeconds),
+                    tag = "forward",
+                ) { seek(seekStepMs) }
             }
         }
 
-        // Bottom: the times over the ends of the timeline, then the actions, centred.
+        // Bottom: scrubber flanked by frosted time capsules over separated Left & Right glass islands.
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(BottomScrim).padding(top = 40.dp, bottom = (if (tv) 27.dp else 10.dp) + bottomInset),
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(BottomScrim)
+                .padding(top = 36.dp, bottom = (if (tv) 24.dp else 12.dp) + bottomInset),
         ) {
             val duration = state.durationMs ?: 0
             val seekLabel = stringResource(R.string.player_seek_bar)
-            Row(Modifier.fillMaxWidth().padding(horizontal = edge).testTag("player-times"), verticalAlignment = Alignment.CenterVertically) {
+            val scrubberAccent = if (LocalMangaStyle.current) MaterialTheme.colorScheme.tertiary else Color.White
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = edge).testTag("player-times"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 TimePill(timeLabel(state.positionMs), "position")
-                Spacer(Modifier.weight(1f))
-                if (duration > 0) TimePill(
-                    if (state.speed != 1f) "${PlayerViewModel.speedLabel(state.speed)} · ${timeLabel(duration)}" else timeLabel(duration), "duration",
-                )
+                if (duration > 0) {
+                    Timeline(
+                        state.positionMs, duration, state.bufferedMs,
+                        onScrubStart = { onAction(PlayerAction.ScrubStart) },
+                        onScrubEnd = { onAction(PlayerAction.ScrubEnd(it)) },
+                        timeLabel = ::timeLabel,
+                        onInteraction = poke,
+                        chapterMarksMs = state.chapters.map { it.startMs },
+                        accentColor = scrubberAccent,
+                        modifier = Modifier.weight(1f).focusHighlight(MaterialTheme.shapes.small).testTag("seek")
+                            .semantics { contentDescription = seekLabel },
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                if (duration > 0) {
+                    val rightTime = if (showRemaining) "−${timeLabel((duration - state.positionMs).coerceAtLeast(0))}" else timeLabel(duration)
+                    val durationText = if (state.speed != 1f) "${PlayerViewModel.speedLabel(state.speed)} · $rightTime" else rightTime
+                    TimePill(durationText, "duration", onClick = { showRemaining = !showRemaining; poke() })
+                }
             }
-            if (duration > 0) {
-                Timeline(
-                    state.positionMs, duration, state.bufferedMs,
-                    onScrubStart = { onAction(PlayerAction.ScrubStart) },
-                    onScrubEnd = { onAction(PlayerAction.ScrubEnd(it)) },
-                    timeLabel = ::timeLabel,
-                    onInteraction = poke,
-                    chapterMarksMs = state.chapters.map { it.startMs },
-                    modifier = Modifier.padding(horizontal = edge).focusHighlight(MaterialTheme.shapes.small).testTag("seek")
-                        .semantics { contentDescription = seekLabel },
-                )
+
+            val hasRightItems = state.subtitles.isNotEmpty() || state.audio.size > 1 ||
+                state.sources.isNotEmpty() || state.chapters.isNotEmpty() ||
+                state.episodes != null || onExternal != null || state.next != null
+
+            val leftContent: @Composable () -> Unit = {
+                state.previous?.let { p ->
+                    IslandAction(AppIcons.SkipPrevious, stringResource(R.string.player_prev_short), "previous-episode") { onPlay(p.play) }
+                }
+                if (tv) {
+                    BarIcon(AppIcons.FastRewind, stringResource(R.string.player_rewind), "rewind") { seek(-seekStepMs) }
+                    PlayPause(state, 52.dp, playFocus, onAction)
+                    BarIcon(AppIcons.FastForward, stringResource(R.string.player_forward), "forward") { seek(seekStepMs) }
+                }
+                onFit?.let { f -> IslandAction(AppIcons.AspectRatio, fitLabel, "aspect") { f(); poke() } }
+                IslandAction(AppIcons.Speed, PlayerViewModel.speedLabel(state.speed), "speed", active = state.speed != 1f) { openPanel(PlayerPanel.SPEED) }
+                IslandAction(
+                    AppIcons.Volume,
+                    if (state.audioBoostPercent > 0) stringResource(R.string.player_boost_value, state.audioBoostPercent) else stringResource(R.string.player_pill_boost),
+                    "boost",
+                    active = state.audioBoostPercent > 0,
+                ) { openPanel(PlayerPanel.BOOST) }
             }
-            // Labelled actions (Nuvio's pills), centred. Phones wrap them onto a second centred
-            // line when they do not fit (portrait); TV keeps one row the remote moves along.
-            ActionsRow(tv, edge) {
-                    state.previous?.let { p -> IconPill(AppIcons.SkipPrevious, stringResource(R.string.player_previous_episode), "previous-episode") { onPlay(p.play) } }
-                    if (tv) {
-                        BarIcon(AppIcons.FastRewind, stringResource(R.string.player_rewind), "rewind") { seek(-seekStepMs) }
-                        PlayPause(state, 56.dp, playFocus, onAction)
-                        BarIcon(AppIcons.FastForward, stringResource(R.string.player_forward), "forward") { seek(seekStepMs) }
+
+            val rightContent: @Composable () -> Unit = {
+                if (state.subtitles.isNotEmpty()) {
+                    IslandAction(AppIcons.Subtitles, stringResource(R.string.player_pill_subs), "subtitles", active = state.selectedSubtitle != null) { openPanel(PlayerPanel.SUBTITLES) }
+                }
+                if (state.audio.size > 1) {
+                    IslandAction(AppIcons.Audio, stringResource(R.string.player_pill_audio), "audio") { openPanel(PlayerPanel.AUDIO) }
+                }
+                if (state.sources.isNotEmpty()) {
+                    IslandAction(AppIcons.Explore, stringResource(R.string.player_pill_sources, state.sources.size), "sources") { openPanel(PlayerPanel.SOURCES) }
+                }
+                if (state.chapters.isNotEmpty()) {
+                    IslandAction(AppIcons.Chapters, stringResource(R.string.player_pill_chapters), "chapters") { openPanel(PlayerPanel.CHAPTERS) }
+                }
+                if (state.episodes != null) {
+                    IslandAction(AppIcons.Episodes, stringResource(R.string.player_episodes), "episodes") { openPanel(PlayerPanel.EPISODES) }
+                }
+                onExternal?.let { openExt ->
+                    IslandAction(AppIcons.OpenExternal, stringResource(R.string.player_pill_external), "external-player") { openExt() }
+                }
+                state.next?.let { n ->
+                    IslandAction(AppIcons.SkipNext, stringResource(R.string.player_next_short), "next-episode") { onPlay(n.play) }
+                }
+            }
+
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(start = edge, end = edge, top = 8.dp)) {
+                val availableWidth = maxWidth
+                if (availableWidth >= 560.dp) {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .widthIn(min = availableWidth)
+                            .testTag("player-actions"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        GlassIsland {
+                            Row(
+                                Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) { leftContent() }
+                        }
+                        if (hasRightItems) {
+                            Spacer(Modifier.width(12.dp))
+                            GlassIsland {
+                                Row(
+                                    Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                ) { rightContent() }
+                            }
+                        }
                     }
-                    onFit?.let { f -> ActionPill(fitLabel, "aspect", AppIcons.AspectRatio) { f(); poke() } }
-                    ActionPill(PlayerViewModel.speedLabel(state.speed), "speed", AppIcons.Speed, active = state.speed != 1f) { openPanel(PlayerPanel.SPEED) }
-                    ActionPill(
-                        if (state.audioBoostPercent > 0) stringResource(R.string.player_boost_value, state.audioBoostPercent) else stringResource(R.string.player_pill_boost),
-                        "boost",
-                        AppIcons.Volume,
-                        active = state.audioBoostPercent > 0,
-                    ) { openPanel(PlayerPanel.BOOST) }
-                    if (state.subtitles.isNotEmpty()) ActionPill(stringResource(R.string.player_pill_subs), "subtitles", AppIcons.Subtitles, active = state.selectedSubtitle != null) { openPanel(PlayerPanel.SUBTITLES) }
-                    if (state.audio.size > 1) ActionPill(stringResource(R.string.player_pill_audio), "audio", AppIcons.Audio) { openPanel(PlayerPanel.AUDIO) }
-                    if (state.chapters.isNotEmpty()) ActionPill(stringResource(R.string.player_pill_chapters), "chapters", AppIcons.Chapters) { openPanel(PlayerPanel.CHAPTERS) }
-                    if (state.episodes != null) ActionPill(stringResource(R.string.player_episodes), "episodes", AppIcons.Episodes) { openPanel(PlayerPanel.EPISODES) }
-                    if (state.sources.isNotEmpty()) ActionPill(stringResource(R.string.player_pill_sources, state.sources.size), "sources") { openPanel(PlayerPanel.SOURCES) }
-                    onExternal?.let { openExt -> ActionPill(stringResource(R.string.player_pill_external), "external-player", AppIcons.OpenExternal) { openExt() } }
-                    // On phones the quality badge in the top bar opens the info panel.
-                    if (!compact || state.quality?.badge == null) ActionPill(stringResource(R.string.player_quality), "info", Icons.Filled.Info) { openPanel(PlayerPanel.INFO) }
-                    state.next?.let { n -> IconPill(AppIcons.SkipNext, stringResource(R.string.player_next_episode), "next-episode") { onPlay(n.play) } }
+                } else {
+                    Column(
+                        Modifier.fillMaxWidth().testTag("player-actions"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        GlassIsland {
+                            Row(
+                                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) { leftContent() }
+                        }
+                        if (hasRightItems) {
+                            GlassIsland {
+                                Row(
+                                    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                ) { rightContent() }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 }
 
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-@Composable
-private fun ActionsRow(tv: Boolean, gutter: androidx.compose.ui.unit.Dp, content: @Composable () -> Unit) {
-    if (tv) {
-        // Composed with the screen (not in a later layout pass): Play must exist when the
-        // player asks for focus on it as it opens.
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = gutter).testTag("player-actions"),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) { content() }
-    } else {
-        androidx.compose.foundation.layout.FlowRow(
-            Modifier.fillMaxWidth().padding(horizontal = gutter).testTag("player-actions"),
-            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) { content() }
-    }
-}
-
-/**
- * Rewind / forward in the centre, with how far it jumps under the icon. The amount hangs below
- * the circle without taking space, so the circles stay level with the play button.
- */
+/** Frosted circular seek button with stacked icon and jump distance. */
 @Composable
 private fun SeekButton(icon: ImageVector, label: String, amount: String, tag: String, onClick: () -> Unit) {
-    Box(contentAlignment = Alignment.Center) {
-        RoundIcon(icon, label, 60.dp, Modifier.testTag(tag), onClick)
-        Text(amount, color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.align(Alignment.BottomCenter).offset(y = 22.dp).testTag("$tag-amount"))
-    }
-}
-
-/** An icon-only pill (previous / next episode), the same height and colour as the labelled pills. */
-@Composable
-private fun IconPill(icon: ImageVector, label: String, tag: String, onClick: () -> Unit) {
     val haptics = dev.yourstream.ui.core.rememberHaptics()
     Surface(
-        shape = CircleShape, color = Color.Black.copy(alpha = 0.45f), contentColor = Color.White,
-        modifier = Modifier.size(PillTouch).focusHighlight(CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button) { haptics.perform(dev.yourstream.ui.core.Haptic.TAP); onClick() }
-            .padding((PillTouch - PillHeight) / 2).semantics { contentDescription = label }.testTag(tag),
-    ) { Box(contentAlignment = Alignment.Center) { Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp)) } }
+        onClick = { haptics.perform(dev.yourstream.ui.core.Haptic.TAP); onClick() },
+        shape = CircleShape,
+        color = GlassSeekFill,
+        contentColor = Color.White,
+        border = BorderStroke(0.9.dp, glassRimBrush()),
+        modifier = Modifier.size(64.dp).focusHighlight(CircleShape).semantics { contentDescription = label }.testTag(tag),
+    ) {
+        Column(
+            Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp), tint = Color.White)
+            Text(
+                amount,
+                color = Color.White.copy(alpha = 0.92f),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.testTag("$tag-amount"),
+            )
+        }
+    }
 }
 
 @Composable
@@ -778,27 +996,18 @@ private fun PlayPause(state: PlayerUiState, size: androidx.compose.ui.unit.Dp, f
     val haptics = dev.yourstream.ui.core.rememberHaptics()
     FilledIconButton(
         onClick = { haptics.perform(dev.yourstream.ui.core.Haptic.TAP); onAction(PlayerAction.TogglePlay) },
-        modifier = Modifier.size(size).focusRequester(focus).focusHighlight(MaterialTheme.shapes.extraLarge).testTag("play-pause")
+        modifier = Modifier.size(size).focusRequester(focus).focusHighlight(CircleShape).testTag("play-pause")
             .semantics { contentDescription = label },
-        colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
+        colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.White, contentColor = Color.Black),
     ) {
-        Icon(if (state.isPlaying) AppIcons.Pause else Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(size * 0.5f))
+        Icon(if (state.isPlaying) AppIcons.Pause else Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(size * 0.48f))
     }
-}
-
-@Composable
-private fun RoundIcon(icon: ImageVector, label: String, size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val haptics = dev.yourstream.ui.core.rememberHaptics()
-    IconButton(
-        onClick = { haptics.perform(dev.yourstream.ui.core.Haptic.TAP); onClick() }, modifier = modifier.size(size).focusHighlight(MaterialTheme.shapes.extraLarge),
-        colors = IconButtonDefaults.iconButtonColors(containerColor = Color.Black.copy(alpha = 0.35f), contentColor = Color.White),
-    ) { Icon(icon, label, Modifier.size(size * 0.55f)) }
 }
 
 @Composable
 private fun BarIcon(icon: ImageVector, label: String, tag: String, onClick: () -> Unit) {
     val haptics = dev.yourstream.ui.core.rememberHaptics()
-    IconButton(onClick = { haptics.perform(dev.yourstream.ui.core.Haptic.TAP); onClick() }, modifier = Modifier.focusHighlight(MaterialTheme.shapes.extraLarge).testTag(tag)) {
+    IconButton(onClick = { haptics.perform(dev.yourstream.ui.core.Haptic.TAP); onClick() }, modifier = Modifier.size(48.dp).focusHighlight(CircleShape).testTag(tag)) {
         Icon(icon, label, tint = Color.White)
     }
 }
@@ -806,11 +1015,11 @@ private fun BarIcon(icon: ImageVector, label: String, tag: String, onClick: () -
 @Composable
 internal fun ResumeChip(fromMs: Long, onStartOver: () -> Unit, onDismiss: () -> Unit, modifier: Modifier, autoDismiss: Boolean = true) {
     if (autoDismiss) LaunchedEffect(fromMs) { delay(10_000); onDismiss() }
-    Surface(shape = MaterialTheme.shapes.medium, color = Color.Black.copy(alpha = 0.7f), contentColor = Color.White, modifier = modifier.testTag("resume-chip")) {
-        Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.player_resumed, timeLabel(fromMs)), style = MaterialTheme.typography.bodyMedium)
-            TextButton(onClick = onStartOver, modifier = Modifier.focusHighlight().testTag("start-over")) {
-                Text(stringResource(R.string.player_start_over))
+    GlassIsland(shape = CircleShape, modifier = modifier.testTag("resume-chip")) {
+        Row(Modifier.padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.player_resumed, timeLabel(fromMs)), color = Color.White, style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = onStartOver, modifier = Modifier.focusHighlight(CircleShape).testTag("start-over")) {
+                Text(stringResource(R.string.player_start_over), color = Color.White, fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -827,29 +1036,38 @@ private fun UpNext(next: EpisodeLink, countdown: Boolean, onPlay: () -> Unit, on
         onPlay()
     }
     Surface(
-        shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(20.dp),
+        color = GlassSheetColor,
+        contentColor = Color.White,
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
         modifier = modifier.widthIn(max = 360.dp).testTag("up-next").semantics { liveRegion = LiveRegionMode.Polite },
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.player_up_next), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-            Text(listOfNotNull(next.label, next.title).joinToString(" · "), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(stringResource(R.string.player_up_next), style = MaterialTheme.typography.labelLarge, color = Color.White.copy(alpha = 0.72f))
+            Text(listOfNotNull(next.label, next.title).joinToString(" · "), style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (countdown) {
-                Text(stringResource(R.string.player_playing_in, left), style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("up-next-countdown"))
-                ProgressLine(1f - left.toFloat() / UP_NEXT_COUNTDOWN_S, Modifier.fillMaxWidth(), trackColor = MaterialTheme.colorScheme.surfaceVariant)
+                Text(stringResource(R.string.player_playing_in, left), style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.8f), modifier = Modifier.testTag("up-next-countdown"))
+                ProgressLine(1f - left.toFloat() / UP_NEXT_COUNTDOWN_S, Modifier.fillMaxWidth(), color = Color.White, trackColor = Color.White.copy(alpha = 0.2f))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onPlay, modifier = Modifier.focusRequester(focus).focusHighlight().testTag("play-next")) {
+                Button(
+                    onClick = onPlay,
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                    modifier = Modifier.focusRequester(focus).focusHighlight().testTag("play-next"),
+                ) {
                     Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.player_play_now))
                 }
-                TextButton(onClick = onCancel, modifier = Modifier.focusHighlight().testTag("up-next-cancel")) { Text(stringResource(R.string.player_cancel)) }
+                TextButton(onClick = onCancel, modifier = Modifier.focusHighlight().testTag("up-next-cancel")) {
+                    Text(stringResource(R.string.player_cancel), color = Color.White)
+                }
             }
         }
     }
 }
 
 /**
- * A side sheet (bottom sheet on phones) over the video for one setting or the episode list. The
- * selected option (or the playing episode) takes focus, so the remote starts from it.
+ * A frosted dark-glass side sheet (bottom sheet on phones) over the video for one setting or
+ * the episode list. Stays crisp white-on-dark regardless of system Light/Dark theme.
  */
 @Composable
 private fun BoxScope.Panel(
@@ -865,7 +1083,7 @@ private fun BoxScope.Panel(
     openPanel: (PlayerPanel) -> Unit = {},
 ) {
     // Scrim: a tap outside closes the panel.
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f)).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose))
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose))
     val title = stringResource(
         when (panel) {
             PlayerPanel.EPISODES -> R.string.player_episodes
@@ -879,62 +1097,68 @@ private fun BoxScope.Panel(
             PlayerPanel.CHAPTERS -> R.string.player_chapters
         },
     )
-    val shape = if (compact) MaterialTheme.shapes.extraLarge.copy(bottomStart = androidx.compose.foundation.shape.CornerSize(0.dp), bottomEnd = androidx.compose.foundation.shape.CornerSize(0.dp))
-    else MaterialTheme.shapes.extraLarge.copy(topEnd = androidx.compose.foundation.shape.CornerSize(0.dp), bottomEnd = androidx.compose.foundation.shape.CornerSize(0.dp))
+    val shape = if (compact) RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    else RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)
     Surface(
-        shape = shape, color = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 2.dp,
-        border = if (dev.yourstream.ui.core.LocalMangaStyle.current) androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)) else null,
+        shape = shape,
+        color = GlassSheetColor,
+        contentColor = Color.White,
+        border = BorderStroke(1.dp, Color.White.copy(alpha = if (LocalMangaStyle.current) 0.45f else 0.16f)),
         modifier = (if (compact) Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = 480.dp)
         else Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(400.dp)).testTag("panel:${panel.name.lowercase()}"),
     ) {
-        Column(Modifier.padding(vertical = 12.dp)) {
-            // Panel content sits on a 24 dp edge: the title, the options, the close icon.
-            Row(Modifier.padding(start = 24.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).semantics { heading() })
-                // Subtitles → Style (size, colour, bold, background, position).
-                if (panel == PlayerPanel.SUBTITLES && onSettings != null) {
-                    TextButton(onClick = { openPanel(PlayerPanel.SUBTITLE_STYLE) }, modifier = Modifier.focusHighlight().testTag("subtitle-style-open")) {
-                        Text(stringResource(R.string.player_style))
+        CompositionLocalProvider(LocalContentColor provides Color.White) {
+            Column(Modifier.padding(vertical = 12.dp)) {
+                // Panel content sits on a 24 dp edge: the title, the options, the close icon.
+                Row(Modifier.padding(start = 24.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(title, style = MaterialTheme.typography.titleLarge, color = Color.White, modifier = Modifier.weight(1f).semantics { heading() })
+                    // Subtitles → Style (size, colour, bold, background, position).
+                    if (panel == PlayerPanel.SUBTITLES && onSettings != null) {
+                        TextButton(onClick = { openPanel(PlayerPanel.SUBTITLE_STYLE) }, modifier = Modifier.focusHighlight().testTag("subtitle-style-open")) {
+                            Text(stringResource(R.string.player_style), color = Color.White)
+                        }
+                    }
+                    IconButton(onClick = onClose, modifier = Modifier.focusHighlight(CircleShape)) {
+                        Icon(Icons.Filled.Close, stringResource(R.string.action_close), tint = Color.White)
                     }
                 }
-                IconButton(onClick = onClose, modifier = Modifier.focusHighlight()) { Icon(Icons.Filled.Close, stringResource(R.string.action_close)) }
-            }
-            when (panel) {
-                PlayerPanel.AUDIO -> Options(state.audio.map { it.id to it.label }, state.selectedAudio) { id -> id?.let { onAction(PlayerAction.SelectAudio(it)) }; onClose() }
-                PlayerPanel.SUBTITLES -> Options(
-                    listOf<Pair<String?, String>>(null to stringResource(R.string.player_subtitles_off)) + state.subtitles.map { it.id to it.label }, state.selectedSubtitle,
-                ) { id -> onAction(PlayerAction.SelectSubtitle(id)); onClose() }
-                PlayerPanel.SPEED -> {
-                    val normal = stringResource(R.string.player_speed_normal)
-                    Options(PlayerViewModel.SPEEDS.map { it.toString() to if (it == 1f) "${PlayerViewModel.speedLabel(it)} · $normal" else PlayerViewModel.speedLabel(it) }, state.speed.toString()) { id ->
-                        id?.toFloatOrNull()?.let { onAction(PlayerAction.SetSpeed(it)) }; onClose()
+                when (panel) {
+                    PlayerPanel.AUDIO -> Options(state.audio.map { it.id to it.label }, state.selectedAudio) { id -> id?.let { onAction(PlayerAction.SelectAudio(it)) }; onClose() }
+                    PlayerPanel.SUBTITLES -> Options(
+                        listOf<Pair<String?, String>>(null to stringResource(R.string.player_subtitles_off)) + state.subtitles.map { it.id to it.label }, state.selectedSubtitle,
+                    ) { id -> onAction(PlayerAction.SelectSubtitle(id)); onClose() }
+                    PlayerPanel.SPEED -> {
+                        val normal = stringResource(R.string.player_speed_normal)
+                        Options(PlayerViewModel.SPEEDS.map { it.toString() to if (it == 1f) "${PlayerViewModel.speedLabel(it)} · $normal" else PlayerViewModel.speedLabel(it) }, state.speed.toString()) { id ->
+                            id?.toFloatOrNull()?.let { onAction(PlayerAction.SetSpeed(it)) }; onClose()
+                        }
                     }
-                }
-                PlayerPanel.BOOST -> {
-                    if (state.audioBoostPercent >= 75) {
-                        Text(
-                            stringResource(R.string.player_boost_warning),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
-                        )
+                    PlayerPanel.BOOST -> {
+                        if (state.audioBoostPercent >= 75) {
+                            Text(
+                                stringResource(R.string.player_boost_warning),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.72f),
+                                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+                            )
+                        }
+                        val options = dev.yourstream.playback.media3.AudioBooster.PRESETS.map { pct ->
+                            pct.toString() to if (pct == 0) stringResource(R.string.player_boost_off) else stringResource(R.string.player_boost_value, pct)
+                        }
+                        Options(options, state.audioBoostPercent.toString()) { id ->
+                            id?.toIntOrNull()?.let { onAction(PlayerAction.SetAudioBoost(it)) }; onClose()
+                        }
                     }
-                    val options = dev.yourstream.playback.media3.AudioBooster.PRESETS.map { pct ->
-                        pct.toString() to if (pct == 0) stringResource(R.string.player_boost_off) else stringResource(R.string.player_boost_value, pct)
+                    PlayerPanel.CHAPTERS -> ChaptersList(state.chapters, state.positionMs) { startMs ->
+                        onAction(PlayerAction.SeekTo(startMs)); onClose()
                     }
-                    Options(options, state.audioBoostPercent.toString()) { id ->
-                        id?.toIntOrNull()?.let { onAction(PlayerAction.SetAudioBoost(it)) }; onClose()
+                    PlayerPanel.INFO -> Info(state.quality)
+                    PlayerPanel.SUBTITLE_STYLE -> onSettings?.let { SubtitleStyle(settings, it) }
+                    PlayerPanel.SOURCES -> Options(state.sources.map { it.mediaId.toString() to "${it.label}\n${it.detail}" }, state.sources.firstOrNull { it.playing }?.mediaId?.toString()) { id ->
+                        id?.toLongOrNull()?.takeIf { m -> state.sources.none { it.playing && it.mediaId == m } }?.let { onAction(PlayerAction.PlaySource(it)) }; onClose()
                     }
+                    PlayerPanel.EPISODES -> state.episodes?.let { e -> EpisodeList(e, episodes, onAction, onPlay) }
                 }
-                PlayerPanel.CHAPTERS -> ChaptersList(state.chapters, state.positionMs) { startMs ->
-                    onAction(PlayerAction.SeekTo(startMs)); onClose()
-                }
-                PlayerPanel.INFO -> Info(state.quality)
-                PlayerPanel.SUBTITLE_STYLE -> onSettings?.let { SubtitleStyle(settings, it) }
-                PlayerPanel.SOURCES -> Options(state.sources.map { it.mediaId.toString() to "${it.label}\n${it.detail}" }, state.sources.firstOrNull { it.playing }?.mediaId?.toString()) { id ->
-                    id?.toLongOrNull()?.takeIf { m -> state.sources.none { it.playing && it.mediaId == m } }?.let { onAction(PlayerAction.PlaySource(it)) }; onClose()
-                }
-                PlayerPanel.EPISODES -> state.episodes?.let { e -> EpisodeList(e, episodes, onAction, onPlay) }
             }
         }
     }
@@ -955,7 +1179,7 @@ private fun ChaptersList(chapters: List<dev.yourstream.playback.stream.Chapter>,
                     .then(if (i == activeIdx) Modifier.focusRequester(focus) else Modifier)
                     .clickable { onSelect(ch.startMs) }
                     .focusHighlight()
-                    .background(if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent)
+                    .background(if (active) Color.White.copy(alpha = 0.14f) else Color.Transparent)
                     .padding(horizontal = 24.dp, vertical = 12.dp)
                     .testTag("chapter:$i"),
                 verticalAlignment = Alignment.CenterVertically,
@@ -964,14 +1188,14 @@ private fun ChaptersList(chapters: List<dev.yourstream.playback.stream.Chapter>,
                 Text(
                     timeLabel(ch.startMs),
                     style = MaterialTheme.typography.labelLarge,
-                    color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (active) Color.White else Color.White.copy(alpha = 0.65f),
                 )
                 Text(
                     ch.title,
                     style = MaterialTheme.typography.bodyLarge,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    color = if (active) Color.White else Color.White.copy(alpha = 0.88f),
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -994,8 +1218,12 @@ private fun Options(options: List<Pair<String?, String>>, selected: String?, onS
                     .focusHighlight().padding(start = 22.dp, end = 24.dp, top = 4.dp, bottom = 4.dp).testTag("option:$label"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                RadioButton(selected = id == selected, onClick = null)
-                Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp))
+                RadioButton(
+                    selected = id == selected,
+                    onClick = null,
+                    colors = RadioButtonDefaults.colors(selectedColor = Color.White, unselectedColor = Color.White.copy(alpha = 0.65f)),
+                )
+                Text(label, style = MaterialTheme.typography.bodyLarge, color = Color.White, modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp))
             }
         }
     }
@@ -1018,10 +1246,10 @@ private fun Info(q: QualityInfo?) {
     // Focusable so the remote can scroll it and BACK closes it.
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).focusRequester(focus).focusable().testTag("info")) {
         rows.forEachIndexed { i, (label, value) ->
-            if (i > 0) HorizontalDivider()
+            if (i > 0) HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
             Column(Modifier.padding(vertical = 10.dp).semantics(mergeDescendants = true) {}) {
-                Text(stringResource(label), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(value ?: unknown, style = MaterialTheme.typography.bodyLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text(stringResource(label), style = MaterialTheme.typography.labelLarge, color = Color.White.copy(alpha = 0.65f))
+                Text(value ?: unknown, style = MaterialTheme.typography.bodyLarge, color = Color.White, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -1050,7 +1278,7 @@ private fun EpisodeList(panel: EpisodesPanel, items: LazyPagingItems<EpisodeItem
         }
     }
     if (items.loadState.refresh is LoadState.Loading && items.itemCount == 0) {
-        Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color.White) }
     }
     LazyColumn(state = list, modifier = Modifier.testTag("episode-list")) {
         items(items.itemCount, key = items.itemKey { it.episodeId }) { i ->
@@ -1060,17 +1288,22 @@ private fun EpisodeList(panel: EpisodesPanel, items: LazyPagingItems<EpisodeItem
                 Modifier.fillMaxWidth().then(if (playing) Modifier.focusRequester(focus) else Modifier)
                     .clickable(enabled = e.available && !playing) { onPlay(e.play) }
                     .focusHighlight()
-                    .background(if (playing) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent)
+                    .background(if (playing) Color.White.copy(alpha = 0.14f) else Color.Transparent)
                     .padding(horizontal = 24.dp, vertical = 12.dp).testTag("episode:${e.episodeId}"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    if (playing) Text(stringResource(R.string.player_now_playing), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                    Text(e.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        color = if (e.available) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
-                    e.progress?.let { ProgressLine(it, Modifier.fillMaxWidth().padding(top = 6.dp), trackColor = MaterialTheme.colorScheme.surfaceVariant) }
+                    if (playing) Text(stringResource(R.string.player_now_playing), style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.72f))
+                    Text(
+                        e.title,
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        color = if (e.available) Color.White else Color.White.copy(alpha = 0.5f),
+                    )
+                    e.progress?.let { ProgressLine(it, Modifier.fillMaxWidth().padding(top = 6.dp), color = Color.White, trackColor = Color.White.copy(alpha = 0.2f)) }
                 }
-                if (e.watched) Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 12.dp))
+                if (e.watched) Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.padding(start = 12.dp))
             }
         }
     }

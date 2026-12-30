@@ -1,26 +1,56 @@
 package dev.yourstream.ui.screens.settings
 
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Star
-import dev.yourstream.ui.core.focusHighlight
-import dev.yourstream.ui.core.inkPanel
-import dev.yourstream.ui.core.inkUnderline
-import dev.yourstream.ui.screens.player.label
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.TextUnitType
+import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -32,30 +62,11 @@ import dev.yourstream.playback.tracks.TrackPreferenceStore
 import dev.yourstream.telegram.api.TelegramAuthManager
 import dev.yourstream.telegram.api.TelegramUserRepository
 import dev.yourstream.telegram.api.model.AuthState
-import dev.yourstream.ui.core.ListRow
 import dev.yourstream.ui.core.LocalDimens
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Info
-import kotlinx.coroutines.flow.map
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
+import dev.yourstream.ui.core.LocalMangaStyle
 import dev.yourstream.ui.core.ScreenScaffold
+import dev.yourstream.ui.core.focusHighlight
+import dev.yourstream.ui.core.inkPanel
 import dev.yourstream.ui.screens.R
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -125,6 +136,8 @@ fun SettingsRoute(
     val secured = androidx.compose.runtime.remember { dev.yourstream.core.network.SecureDns.securedHosts().sorted() }
     val indexingVm: IndexingSettingsViewModel = hiltViewModel()
     val indexing by indexingVm.policy.collectAsStateWithLifecycle()
+    val homeCatalogsVm: HomeCatalogsViewModel = hiltViewModel()
+    val homeCatalogs by homeCatalogsVm.catalogs.collectAsStateWithLifecycle()
     val host = SettingsHost(
         state, appVersion, prefs, { new -> prefsVm.update { new } }, onAccount, onSources, onLanguages, more,
         updateLine = dev.yourstream.ui.screens.update.updateSummary(updates.installedVersion, update),
@@ -149,6 +162,14 @@ fun SettingsRoute(
         indexing = indexing,
         onIndexing = { indexingVm.set(it) },
         onPage = onPage,
+        homeCatalogs = HomeCatalogsHost(
+            catalogs = homeCatalogs,
+            onSetShown = homeCatalogsVm::setShown,
+            onMove = homeCatalogsVm::move,
+            onRename = homeCatalogsVm::rename,
+            onReset = homeCatalogsVm::reset,
+            onSetHero = homeCatalogsVm::setHero,
+        ),
     )
     if (page == null) SettingsScreen(host, onPage) else SettingsPageScreen(page, host, onBack)
 }
@@ -195,6 +216,8 @@ data class SettingsHost(
     val onIndexing: (dev.yourstream.media.api.model.IndexingPolicy) -> Unit = {},
     /** Opens another Settings page (Layout's own pages). */
     val onPage: (SettingsPage) -> Unit = {},
+    /** Home catalog controls hoisted from Hilt so SettingsPageScreen stays pure in tests. */
+    val homeCatalogs: HomeCatalogsHost? = null,
 )
 
 /** The indexing policy for Settings (it lives with the indexer: background workers read it). */
@@ -205,46 +228,212 @@ class IndexingSettingsViewModel @Inject constructor(private val indexer: dev.you
 }
 
 /**
- * Settings laid out like Nuvio's: a search field, the Telegram account as a profile card, then
- * sections (You, Look, Watch, Services, System) of categories, each opening its own page. While
- * searching, the matching settings are listed (and work) right here. Width is capped on large
- * screens and TV.
+ * YourStream's Bento Control Deck settings hub: a compact profile banner with live status pills,
+ * modular 2-column category tiles, a full-width Playback hero tile, quick action tiles, and a
+ * 3-up utility row. Search expands from the top-right action button and renders inline controls.
  */
 @Composable
 fun SettingsScreen(host: SettingsHost, onPage: (SettingsPage) -> Unit = {}) {
-    var query by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf("") }
-    var dialog by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<SettingsDialog?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var dialog by remember { mutableStateOf<SettingsDialog?>(null) }
     val rows = SettingsRows(host) { dialog = it }
     val results = searchResults(query, host)
-    val pageSummaries = SettingsPage.entries.associateWith { pageSummary(it, host) }
     val noMatch = stringResource(R.string.settings_search_none, query.trim())
-    ScreenScaffold(stringResource(R.string.nav_settings)) {
-        SettingsList {
-            item(key = "search") { SearchField(query) { query = it } }
-            if (query.isBlank()) {
-                item(key = "profile") { Profile(host.state, host.onAccount) }
-                SettingsSection.entries.forEach { section ->
-                    val pages = SettingsPage.entries.filter { it.section == section && it.parent == null }
-                    val direct = SETTINGS.filter { it.page == null && it.section == section && it.shown(host) }
-                    if (pages.isEmpty() && direct.isEmpty()) return@forEach
-                    item(key = "section:${section.name}") { SettingsGroup(stringResource(section.title)) }
-                    item(key = "card:${section.name}") {
-                        SettingsCard {
-                            pages.forEach { p ->
-                                SettingRow(stringResource(p.title), pageSummaries.getValue(p), p.icon, tag = "settings-page:${p.name}") { onPage(p) }
-                            }
-                            direct.forEach { it.row(rows) }
-                        }
+    val manga = LocalMangaStyle.current
+    val colors = MaterialTheme.colorScheme
+    val searchActive = searchOpen || query.isNotEmpty()
+    val appearanceBadge = when {
+        host.prefs.amoledBlack -> stringResource(R.string.settings_pill_amoled)
+        host.prefs.theme == ThemeMode.SYSTEM -> stringResource(R.string.settings_theme_system_short)
+        else -> themeLabel(host.prefs.theme)
+    }
+    val contentBadge = if (host.state.enabledSources > 0) {
+        pluralStringResource(R.plurals.indexing_pill_chats, host.state.enabledSources, host.state.enabledSources)
+    } else null
+    val integrationsBadge = stringResource(
+        if (host.prefs.secureDns || host.prefs.secureDnsFallback) R.string.settings_pill_doh_on else R.string.settings_pill_direct,
+    )
+    val contentSubtitle = pageSummary(SettingsPage.CONTENT, host)
+    val aboutSubtitle = host.appVersion?.let { stringResource(R.string.settings_version, it) } ?: pageSummary(SettingsPage.ABOUT, host)
+
+    ScreenScaffold(
+        title = stringResource(R.string.nav_settings),
+        actions = {
+            IconButton(
+                onClick = {
+                    if (searchActive) {
+                        searchOpen = false
+                        query = ""
+                    } else {
+                        searchOpen = true
+                    }
+                },
+                modifier = Modifier
+                    .focusHighlight(CircleShape)
+                    .testTag("settings-search-toggle"),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = colors.surfaceContainerHigh,
+                    border = if (manga) null else BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.7f)),
+                    modifier = Modifier.size(40.dp).inkPanel(CircleShape),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (searchActive) Icons.Filled.Clear else Icons.Filled.Search,
+                            contentDescription = stringResource(if (searchActive) R.string.settings_search_close else R.string.settings_search_hint),
+                            modifier = Modifier.size(20.dp),
+                        )
                     }
                 }
-            } else {
-                results.forEach { (heading, entries) ->
-                    item(key = "result-head:$heading") { SettingsGroup(heading) }
-                    item(key = "result:$heading") { SettingsCard { entries.forEach { it.row(rows) } } }
-                }
-                if (results.isEmpty()) item(key = "none") {
-                    Text(noMatch, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp).testTag("settings-no-match"))
+            }
+        },
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            if (searchActive) {
+                SearchField(
+                    query = query,
+                    autoFocus = searchOpen,
+                    modifier = Modifier
+                        .widthIn(max = 760.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = LocalDimens.current.gutter, vertical = 4.dp),
+                ) { query = it }
+            }
+            SettingsList(modifier = Modifier.weight(1f)) {
+                if (query.isBlank()) {
+                    item(key = "profile") { BentoHubProfileCard(host) }
+                    item(key = "bento-look") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max).padding(top = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            BentoCategoryTile(
+                                title = stringResource(SettingsPage.APPEARANCE.title),
+                                subtitle = styleLabel(host.prefs.style),
+                                iconSlot = { BentoThemeSwatches() },
+                                badge = appearanceBadge,
+                                tag = "settings-page:${SettingsPage.APPEARANCE.name}",
+                                onClick = { onPage(SettingsPage.APPEARANCE) },
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                            )
+                            BentoCategoryTile(
+                                title = stringResource(SettingsPage.LAYOUT.title),
+                                subtitle = stringResource(SettingsPage.LAYOUT.detail),
+                                iconSlot = { Icon(SettingsPage.LAYOUT.icon, contentDescription = null, modifier = Modifier.size(22.dp)) },
+                                badge = navStyleLabel(host.prefs.layout.navStyle),
+                                tag = "settings-page:${SettingsPage.LAYOUT.name}",
+                                onClick = { onPage(SettingsPage.LAYOUT) },
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                            )
+                        }
+                    }
+                    item(key = "bento-playback") {
+                        BentoPlaybackHeroTile(host) { onPage(SettingsPage.PLAYBACK) }
+                    }
+                    item(key = "bento-watch") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            BentoCategoryTile(
+                                title = stringResource(SettingsPage.CONTENT.title),
+                                subtitle = contentSubtitle,
+                                iconSlot = { Icon(SettingsPage.CONTENT.icon, contentDescription = null, modifier = Modifier.size(22.dp)) },
+                                badge = contentBadge,
+                                tag = "settings-page:${SettingsPage.CONTENT.name}",
+                                onClick = { onPage(SettingsPage.CONTENT) },
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                            )
+                            BentoCategoryTile(
+                                title = stringResource(SettingsPage.INTEGRATIONS.title),
+                                subtitle = stringResource(SettingsPage.INTEGRATIONS.detail),
+                                iconSlot = { Icon(SettingsPage.INTEGRATIONS.icon, contentDescription = null, modifier = Modifier.size(22.dp)) },
+                                badge = integrationsBadge,
+                                tag = "settings-page:${SettingsPage.INTEGRATIONS.name}",
+                                onClick = { onPage(SettingsPage.INTEGRATIONS) },
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                            )
+                        }
+                    }
+                    if (host.links.sync != null || host.links.storage != null) {
+                        item(key = "bento-quick") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                host.links.sync?.let { openSync ->
+                                    BentoCategoryTile(
+                                        title = stringResource(R.string.settings_sync),
+                                        subtitle = stringResource(if (host.state.syncOn) R.string.settings_sync_short_on else R.string.settings_sync_short_off),
+                                        iconSlot = { Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(22.dp)) },
+                                        badge = stringResource(if (host.state.syncOn) R.string.settings_pill_on else R.string.settings_pill_off),
+                                        tag = "settings-sync",
+                                        onClick = openSync,
+                                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                                    )
+                                }
+                                host.links.storage?.let { openStorage ->
+                                    BentoCategoryTile(
+                                        title = stringResource(R.string.settings_clear_cache),
+                                        subtitle = stringResource(R.string.settings_storage),
+                                        iconSlot = { Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(22.dp)) },
+                                        badge = null,
+                                        tag = "settings-clear-cache",
+                                        onClick = openStorage,
+                                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    item(key = "bento-utility") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            host.links.stats?.let { openStats ->
+                                BentoUtilityTile(
+                                    title = stringResource(R.string.settings_stats_short),
+                                    subtitle = stringResource(R.string.settings_stats_tile_detail),
+                                    icon = Icons.Filled.DateRange,
+                                    tag = "settings-stats",
+                                    onClick = openStats,
+                                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                                )
+                            }
+                            BentoUtilityTile(
+                                title = stringResource(SettingsPage.ADVANCED.title),
+                                subtitle = stringResource(R.string.settings_advanced_tile_detail),
+                                icon = SettingsPage.ADVANCED.icon,
+                                tag = "settings-page:${SettingsPage.ADVANCED.name}",
+                                onClick = { onPage(SettingsPage.ADVANCED) },
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                            )
+                            BentoUtilityTile(
+                                title = stringResource(SettingsPage.ABOUT.title),
+                                subtitle = aboutSubtitle,
+                                icon = SettingsPage.ABOUT.icon,
+                                tag = "settings-page:${SettingsPage.ABOUT.name}",
+                                onClick = { onPage(SettingsPage.ABOUT) },
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                            )
+                        }
+                    }
+                } else {
+                    results.forEach { (heading, entries) ->
+                        item(key = "result-head:$heading") { SettingsGroup(heading) }
+                        bentoEntries("result:$heading", entries, rows, compactTiles = false)
+                    }
+                    if (results.isEmpty()) item(key = "none") {
+                        Text(
+                            noMatch,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = colors.onSurfaceVariant,
+                            modifier = Modifier.padding(16.dp).testTag("settings-no-match"),
+                        )
+                    }
                 }
             }
         }
@@ -252,21 +441,116 @@ fun SettingsScreen(host: SettingsHost, onPage: (SettingsPage) -> Unit = {}) {
     dialog?.let { SettingsDialogs(it, host) { dialog = null } }
 }
 
-/** One category of Settings, its rows under group headings. */
+/** One category of Settings with a live summary strip, Bento tiles, and inline controls. */
 @Composable
 fun SettingsPageScreen(page: SettingsPage, host: SettingsHost, onBack: () -> Unit) {
-    var dialog by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<SettingsDialog?>(null) }
+    var dialog by remember { mutableStateOf<SettingsDialog?>(null) }
     val rows = SettingsRows(host) { dialog = it }
     val groups = SETTINGS.filter { it.page == page && it.shown(host) }.groupBy { it.group }
+    val summary = pageHeaderSummary(page, host)
+    val layoutPages = if (page == SettingsPage.LAYOUT) SettingsPage.entries.filter { it.parent == SettingsPage.LAYOUT } else emptyList()
+    val layoutSummaries = layoutPages.associateWith { pageSummary(it, host) }
     ScreenScaffold(stringResource(page.title), onBack = onBack) {
         SettingsList {
-            groups.forEach { (group, entries) ->
-                item(key = "group:$group") { SettingsGroup(stringResource(group)) }
-                item(key = "card:$group") { SettingsCard { entries.forEach { it.row(rows) } } }
+            item(key = "page-summary") { BentoPageSummaryStrip(summary) }
+            if (page == SettingsPage.LAYOUT) {
+                layoutPages.chunked(2).forEach { pair ->
+                    item(key = "layout-row:${pair.first().name}") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            pair.forEach { child ->
+                                BentoCategoryTile(
+                                    title = stringResource(child.title),
+                                    subtitle = layoutSummaries.getValue(child),
+                                    iconSlot = { Icon(child.icon, contentDescription = null, modifier = Modifier.size(22.dp)) },
+                                    badge = null,
+                                    tag = "settings-page:${child.name}",
+                                    onClick = { host.onPage(child) },
+                                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                                )
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            } else {
+                groups.forEach { (group, entries) ->
+                    item(key = "group:$group") { SettingsGroup(stringResource(group)) }
+                    bentoEntries("group:$group", entries, rows, compactTiles = true)
+                }
             }
         }
     }
     dialog?.let { SettingsDialogs(it, host) { dialog = null } }
+}
+
+private fun LazyListScope.bentoEntries(
+    groupKey: String,
+    entries: List<SettingEntry>,
+    rows: SettingsRows,
+    compactTiles: Boolean,
+) {
+    val runs = mutableListOf<Pair<SettingLayout, MutableList<SettingEntry>>>()
+    for (entry in entries) {
+        val mode = if (!compactTiles && entry.layout == SettingLayout.TOGGLE_TILE) SettingLayout.CARD else entry.layout
+        if (runs.isNotEmpty() && runs.last().first == mode) {
+            runs.last().second.add(entry)
+        } else {
+            runs.add(mode to mutableListOf(entry))
+        }
+    }
+    runs.forEachIndexed { runIdx, (mode, run) ->
+        when (mode) {
+            SettingLayout.TOGGLE_TILE -> {
+                run.chunked(2).forEachIndexed { pairIdx, pair ->
+                    item(key = "$groupKey:tiles:$runIdx:$pairIdx") {
+                        if (pair.size == 2) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                pair.forEach { e ->
+                                    Box(Modifier.weight(1f).fillMaxHeight()) {
+                                        CompositionLocalProvider(LocalBentoCompactTile provides true) {
+                                            e.row(rows)
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            CompositionLocalProvider(LocalBentoCompactTile provides false) {
+                                pair[0].row(rows)
+                            }
+                        }
+                    }
+                }
+            }
+            SettingLayout.CARD -> {
+                run.forEach { e ->
+                    item(key = "$groupKey:${e.key}") { e.row(rows) }
+                }
+            }
+            SettingLayout.GROUPED -> {
+                item(key = "$groupKey:grouped:$runIdx") {
+                    SettingsCard {
+                        CompositionLocalProvider(LocalBentoGrouped provides true) {
+                            run.forEachIndexed { idx, e ->
+                                if (idx > 0) {
+                                    HorizontalDivider(
+                                        thickness = 0.5.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                    )
+                                }
+                                e.row(rows)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /** Settings matching [query] (name, group, page or keywords), grouped under their page's name. */
@@ -284,27 +568,40 @@ private fun searchResults(query: String, host: SettingsHost): List<Pair<String, 
 }
 
 @Composable
-private fun SettingsList(content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
+private fun SettingsList(modifier: Modifier = Modifier.fillMaxSize(), content: LazyListScope.() -> Unit) {
     LazyColumn(
-        Modifier.widthIn(max = 760.dp).fillMaxSize().testTag("settings"),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(start = LocalDimens.current.gutter, end = LocalDimens.current.gutter, top = 8.dp,
-            bottom = 8.dp + dev.yourstream.ui.core.LocalBottomClearance.current),
-        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+        modifier.widthIn(max = 760.dp).fillMaxWidth().testTag("settings"),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+            start = LocalDimens.current.gutter,
+            end = LocalDimens.current.gutter,
+            top = 8.dp,
+            bottom = 8.dp + dev.yourstream.ui.core.LocalBottomClearance.current,
+        ),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
         content = content,
     )
 }
 
 @Composable
-private fun SearchField(query: String, onChange: (String) -> Unit) {
+private fun SearchField(
+    query: String,
+    autoFocus: Boolean = false,
+    modifier: Modifier = Modifier,
+    onChange: (String) -> Unit,
+) {
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
-    val manga = dev.yourstream.ui.core.LocalMangaStyle.current
-    val shape = if (manga) MaterialTheme.shapes.extraLarge else androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
+    val manga = LocalMangaStyle.current
+    val shape = if (manga) MaterialTheme.shapes.extraLarge else RoundedCornerShape(16.dp)
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(autoFocus) {
+        if (autoFocus) runCatching { focusRequester.requestFocus() }
+    }
     androidx.compose.material3.OutlinedTextField(
         value = query, onValueChange = onChange,
         placeholder = { Text(stringResource(R.string.settings_search_hint)) },
         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
         trailingIcon = {
-            if (query.isNotEmpty()) androidx.compose.material3.IconButton(onClick = { onChange("") }) {
+            if (query.isNotEmpty()) IconButton(onClick = { onChange("") }) {
                 Icon(Icons.Filled.Clear, contentDescription = stringResource(R.string.search_clear))
             }
         },
@@ -312,14 +609,17 @@ private fun SearchField(query: String, onChange: (String) -> Unit) {
         shape = shape,
         colors = if (manga) androidx.compose.material3.OutlinedTextFieldDefaults.colors()
         else androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-            focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f),
+            focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
         ),
         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
         keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { keyboard?.hide() }),
-        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).focusHighlight(shape).testTag("settings-search"),
+        modifier = modifier
+            .focusRequester(focusRequester)
+            .focusHighlight(shape)
+            .testTag("settings-search"),
     )
 }
 
@@ -328,23 +628,6 @@ private fun SettingsDialogs(dialog: SettingsDialog, host: SettingsHost, onClose:
     val prefs = host.prefs
     val onPrefs = host.onPrefs
     when (dialog) {
-        SettingsDialog.SEEK -> Choose(stringResource(R.string.settings_seek), AppSettings.SEEK_OPTIONS.map { it to stringResource(R.string.settings_seconds, it) }, prefs.seekSeconds,
-            { onPrefs(prefs.copy(seekSeconds = it)) }, onClose)
-        SettingsDialog.FIT -> Choose(stringResource(R.string.settings_fit), dev.yourstream.ui.screens.player.VideoFit.entries.map { it to it.label() },
-            prefs.defaultFit, { onPrefs(prefs.copy(defaultFit = it)) }, onClose)
-        SettingsDialog.HOLD -> Choose(stringResource(R.string.settings_hold_speed), AppSettings.HOLD_SPEEDS.map { it to speedLabel(it) }, prefs.holdSpeed,
-            { onPrefs(prefs.copy(holdSpeed = it)) }, onClose)
-        SettingsDialog.SUBTITLE -> Choose(stringResource(R.string.settings_subtitle_size), AppSettings.SUBTITLE_SCALES.map { it to subtitleSizeLabel(it) }, prefs.subtitleScale,
-            { onPrefs(prefs.copy(subtitleScale = it)) }, onClose)
-        SettingsDialog.STYLE -> Choose(stringResource(R.string.settings_style), UiStyle.entries.map { it to styleLabel(it) }, prefs.style,
-            { onPrefs(prefs.copy(style = it)) }, onClose)
-        SettingsDialog.THEME -> Choose(stringResource(R.string.settings_theme), ThemeMode.entries.map { it to themeLabel(it) }, prefs.theme,
-            { onPrefs(prefs.copy(theme = it)) }, onClose)
-        SettingsDialog.BUFFER -> Choose(stringResource(R.string.settings_buffer), AppSettings.BUFFER_OPTIONS.map { it to bufferLabel(it) }, prefs.streamBufferSeconds,
-            { onPrefs(prefs.copy(streamBufferSeconds = it)) }, onClose)
-        SettingsDialog.DATA_SAVER -> Choose(stringResource(R.string.settings_data_saver),
-            dev.yourstream.playback.stream.DataSaver.Mode.entries.map { it to dataSaverLabel(it) }, prefs.dataSaver,
-            { onPrefs(prefs.copy(dataSaver = it)) }, onClose)
         SettingsDialog.TORRENT_CONSENT -> TorrentConsentDialog(onEnable = { onPrefs(prefs.copy(torrentStreaming = true)) }, onClose = onClose)
         SettingsDialog.RESET -> androidx.compose.material3.AlertDialog(
             onDismissRequest = onClose,
@@ -360,134 +643,63 @@ private fun SettingsDialogs(dialog: SettingsDialog, host: SettingsHost, onClose:
     }
 }
 
-/** The Telegram account as a profile card (avatar with initials, name, state). */
-@Composable
-private fun Profile(state: SettingsUiState, onAccount: () -> Unit) {
-    val manga = dev.yourstream.ui.core.LocalMangaStyle.current
-    val shape = if (manga) MaterialTheme.shapes.large else MaterialTheme.shapes.extraLarge
-    androidx.compose.material3.Surface(
-        onClick = onAccount, shape = shape, color = MaterialTheme.colorScheme.surfaceContainer,
-        border = if (manga) null else androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).inkPanel(shape).focusHighlight(shape).testTag("profile"),
-    ) {
-        androidx.compose.foundation.layout.Row(Modifier.padding(16.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            androidx.compose.material3.Surface(shape = androidx.compose.foundation.shape.CircleShape, color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(52.dp)) {
-                androidx.compose.foundation.layout.Box(contentAlignment = androidx.compose.ui.Alignment.Center) {
-                    if (state.signedIn && !state.signedInAs.isNullOrBlank()) {
-                        Text(dev.yourstream.ui.core.initials(state.signedInAs), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimary)
-                    } else Icon(Icons.Filled.AccountCircle, null, tint = MaterialTheme.colorScheme.onPrimary)
-                }
-            }
-            androidx.compose.foundation.layout.Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
-                Text(if (state.signedIn) state.signedInAs.orEmpty() else stringResource(R.string.settings_not_signed_in), style = MaterialTheme.typography.titleMedium)
-                Text(
-                    if (state.signedIn) stringResource(R.string.settings_account) else stringResource(R.string.settings_sign_in_hint),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
-        }
-    }
-}
-
-/** A rounded group of rows, like the cards in Stremio's and Nuvio's settings. */
+/** A rounded container used for grouped panels (licenses, previews, catalog lists). */
 @Composable
 internal fun SettingsCard(content: @Composable () -> Unit) {
-    val manga = dev.yourstream.ui.core.LocalMangaStyle.current
-    val shape = if (manga) MaterialTheme.shapes.large else MaterialTheme.shapes.extraLarge
-    androidx.compose.material3.Surface(
-        shape = shape, color = MaterialTheme.colorScheme.surfaceContainer,
-        border = if (manga) null else androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-        modifier = Modifier.fillMaxWidth().inkPanel(shape),
+    BentoSurface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
     ) {
-        androidx.compose.foundation.layout.Column(Modifier.padding(vertical = 4.dp)) { content() }
+        Column(Modifier.padding(vertical = 4.dp)) { content() }
     }
 }
 
 @Composable
 internal fun SettingRow(title: String, supporting: String?, icon: androidx.compose.ui.graphics.vector.ImageVector?, tag: String? = null, onClick: (() -> Unit)? = null) {
-    ListRow(title, supporting = supporting, leading = icon?.let { { Icon(it, contentDescription = null) } }, onClick = onClick,
-        trailing = onClick?.let { { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) } },
-        modifier = if (tag != null) Modifier.testTag(tag) else Modifier)
+    BentoActionRow(title = title, supporting = supporting, icon = icon, tag = tag, onClick = onClick)
 }
 
 @Composable
 internal fun SettingToggle(title: String, supporting: String?, icon: androidx.compose.ui.graphics.vector.ImageVector, checked: Boolean, tag: String, onChange: (Boolean) -> Unit) {
-    val haptics = dev.yourstream.ui.core.rememberHaptics()
-    ListRow(
-        title,
-        supporting = supporting,
-        leading = { Icon(icon, contentDescription = null) },
-        onClick = null,
-        trailing = { androidx.compose.material3.Switch(checked = checked, onCheckedChange = null) },
-        modifier = Modifier
-            .testTag(tag)
-            .focusHighlight()
-            .toggleable(
-                value = checked,
-                role = androidx.compose.ui.semantics.Role.Switch,
-                onValueChange = { next ->
-                    haptics.perform(if (next) dev.yourstream.ui.core.Haptic.TOGGLE_ON else dev.yourstream.ui.core.Haptic.TOGGLE_OFF)
-                    onChange(next)
-                },
-            ),
-    )
-}
-
-/** A single-choice dialog. */
-@Composable
-private fun <T> Choose(title: String, options: List<Pair<T, String>>, selected: T, onPick: (T) -> Unit, onClose: () -> Unit) {
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = onClose, title = { Text(title) },
-        text = {
-            androidx.compose.foundation.layout.Column {
-                options.forEach { (value, label) ->
-                    androidx.compose.foundation.layout.Row(
-                        Modifier.fillMaxWidth().clickable { onPick(value); onClose() }.padding(vertical = 12.dp).testTag("choice:$label"),
-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                    ) {
-                        androidx.compose.material3.RadioButton(selected = value == selected, onClick = null)
-                        Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(start = 16.dp))
-                    }
-                }
-            }
-        },
-        confirmButton = { androidx.compose.material3.TextButton(onClick = onClose) { Text(stringResource(R.string.action_close)) } },
-    )
+    if (LocalBentoCompactTile.current) {
+        BentoToggleTile(title = title, icon = icon, checked = checked, tag = tag, onChange = onChange, modifier = Modifier.fillMaxSize())
+    } else {
+        BentoSwitchCard(title = title, supporting = supporting, icon = icon, checked = checked, tag = tag, onChange = onChange)
+    }
 }
 
 @Composable
 internal fun SettingsGroup(title: String) {
-    if (dev.yourstream.ui.core.LocalMangaStyle.current) {
-        androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 4.dp)) {
-            androidx.compose.foundation.layout.Row(
-                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+    if (LocalMangaStyle.current) {
+        Column(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 2.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.padding(start = 4.dp),
             ) {
                 dev.yourstream.ui.core.MangaAccentDot()
                 Text(
                     title,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                    fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.semantics { heading() },
                 )
             }
-            androidx.compose.material3.HorizontalDivider(
+            HorizontalDivider(
                 Modifier.padding(top = 4.dp),
                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
             )
         }
     } else {
         Text(
-            title,
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-                letterSpacing = androidx.compose.ui.unit.TextUnit(0.8f, androidx.compose.ui.unit.TextUnitType.Sp),
+            title.uppercase(),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = TextUnit(0.9f, TextUnitType.Sp),
             ),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 2.dp).semantics { heading() },
+            modifier = Modifier.padding(start = 4.dp, top = 14.dp, bottom = 2.dp).semantics { heading() },
         )
     }
 }

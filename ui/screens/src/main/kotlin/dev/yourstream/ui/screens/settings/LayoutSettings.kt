@@ -6,8 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,7 +17,6 @@ import androidx.compose.ui.draw.clip
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
@@ -30,7 +27,6 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -51,9 +47,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.yourstream.catalog.api.CatalogType
@@ -97,7 +91,7 @@ internal fun layoutEntries(): List<SettingEntry> = buildList {
     val home = SettingsPage.LAYOUT_HOME
     fun homeToggle(key: String, @StringRes group: Int, @StringRes title: Int, @StringRes detail: Int, icon: () -> androidx.compose.ui.graphics.vector.ImageVector,
                    on: (AppSettings) -> Boolean, set: (AppSettings, Boolean) -> AppSettings) =
-        entry("home-$key", home, group, title, "home") {
+        entry("home-$key", home, group, title, "home", layout = SettingLayout.TOGGLE_TILE) {
             SettingToggle(stringResource(title), stringResource(detail), icon(), on(prefs), "pref-home-$key") { change(set(prefs, it)) }
         }
     add(homeToggle("hero", R.string.layout_group_home_layout, R.string.settings_home_hero, R.string.settings_home_hero_detail, { Icons.Filled.Home },
@@ -110,8 +104,8 @@ internal fun layoutEntries(): List<SettingEntry> = buildList {
         { it.homeRows.recentlyAdded }) { s, v -> s.copy(homeRows = s.homeRows.copy(recentlyAdded = v)) })
     add(homeToggle("catalogs", R.string.layout_group_rows, R.string.settings_home_catalogs, R.string.settings_home_catalogs_detail, { AppIcons.Explore },
         { it.homeRows.catalogs }) { s, v -> s.copy(homeRows = s.homeRows.copy(catalogs = v)) })
-    add(entry("home-hero-catalogs", home, R.string.layout_group_hero, R.string.layout_hero_catalogs, "hero carousel banner top", shown = { it.prefs.homeRows.hero }) { HeroCatalogList() })
-    add(entry("home-catalog-list", home, R.string.layout_group_catalogs, R.string.layout_catalogs, "catalog rename reorder hide") { CatalogList() })
+    add(entry("home-hero-catalogs", home, R.string.layout_group_hero, R.string.layout_hero_catalogs, "hero carousel banner top", shown = { it.prefs.homeRows.hero && it.homeCatalogs != null }, layout = SettingLayout.GROUPED) { HeroCatalogList(host.homeCatalogs!!) })
+    add(entry("home-catalog-list", home, R.string.layout_group_catalogs, R.string.layout_catalogs, "catalog rename reorder hide", shown = { it.homeCatalogs != null }, layout = SettingLayout.GROUPED) { CatalogList(host.homeCatalogs!!) })
 
     // ---- Continue Watching
     val cw = SettingsPage.LAYOUT_CONTINUE
@@ -132,7 +126,7 @@ internal fun layoutEntries(): List<SettingEntry> = buildList {
 
     // ---- Poster card style
     val po = SettingsPage.LAYOUT_POSTERS
-    add(entry("poster-preview", po, R.string.layout_group_poster_style, R.string.layout_poster_preview, "preview") { PosterPreview(prefs.layout) })
+    add(entry("poster-preview", po, R.string.layout_group_poster_style, R.string.layout_poster_preview, "preview", layout = SettingLayout.GROUPED) { PosterPreview(prefs.layout) })
     add(entry("poster-width", po, R.string.layout_group_poster_style, R.string.layout_poster_width, "size big small") {
         Chips(stringResource(R.string.layout_poster_width), LayoutSettings.POSTER_WIDTHS.map { it to posterWidthLabel(it) }, prefs.layout.posterWidth, "pref-poster-width") {
             change(prefs.copy(layout = prefs.layout.copy(posterWidth = it)))
@@ -183,12 +177,12 @@ internal fun layoutEntries(): List<SettingEntry> = buildList {
             EpisodeCards.LIST to stringResource(R.string.layout_episodes_list), EpisodeCards.HORIZONTAL to stringResource(R.string.layout_episodes_horizontal),
         ), prefs.layout.episodeCards, "pref-episode-cards") { change(prefs.copy(layout = prefs.layout.copy(episodeCards = it))) }
     })
-    add(entry("detail-overview", de, R.string.layout_group_sections, R.string.layout_show_overview, "description") {
+    add(entry("detail-overview", de, R.string.layout_group_sections, R.string.layout_show_overview, "description", layout = SettingLayout.TOGGLE_TILE) {
         SettingToggle(stringResource(R.string.layout_show_overview), null, Icons.Filled.Info, prefs.layout.showOverview, "pref-show-overview") {
             change(prefs.copy(layout = prefs.layout.copy(showOverview = it)))
         }
     })
-    add(entry("detail-cast", de, R.string.layout_group_sections, R.string.layout_show_cast, "actors") {
+    add(entry("detail-cast", de, R.string.layout_group_sections, R.string.layout_show_cast, "actors", layout = SettingLayout.TOGGLE_TILE) {
         SettingToggle(stringResource(R.string.layout_show_cast), null, Icons.Filled.Star, prefs.layout.showCast, "pref-show-cast") {
             change(prefs.copy(layout = prefs.layout.copy(showCast = it)))
         }
@@ -200,7 +194,7 @@ internal fun layoutEntries(): List<SettingEntry> = buildList {
         Chips(stringResource(R.string.layout_nav_style), NavStyle.entries.map { it to navStyleLabel(it) }, prefs.layout.navStyle, "pref-nav-style",
             stringResource(R.string.layout_nav_style_detail)) { change(prefs.copy(layout = prefs.layout.copy(navStyle = it))) }
     })
-    add(entry("nav-preview", na, R.string.layout_group_nav_style, R.string.layout_nav_preview, "preview try") { NavPreview(prefs) })
+    add(entry("nav-preview", na, R.string.layout_group_nav_style, R.string.layout_nav_preview, "preview try", layout = SettingLayout.GROUPED) { NavPreview(prefs) })
     add(entry("nav-glow", na, R.string.layout_group_nav_style, R.string.layout_nav_glow, "glow light",
         shown = { it.prefs.layout.navStyle.supportsGlow(it.prefs.style == UiStyle.MANGA) }) {
         SettingToggle(stringResource(R.string.layout_nav_glow), stringResource(R.string.layout_nav_glow_detail), AppIcons.Palette, prefs.layout.navGlow, "pref-nav-glow") {
@@ -267,23 +261,18 @@ internal fun radiusLabel(dp: Int): String = stringResource(when (dp) {
     12 -> R.string.layout_radius_rounded; else -> R.string.layout_radius_pill
 })
 
-/** A titled single choice as chips (wraps on narrow screens). */
-@OptIn(ExperimentalLayoutApi::class)
+/** A titled single choice rendered as a Bento segmented control or wrapping pills. */
 @Composable
 internal fun <T> Chips(title: String, options: List<Pair<T, String>>, selected: T, tag: String, detail: String? = null, onSelect: (T) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).testTag(tag), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            options.forEach { (value, label) ->
-                FilterChip(
-                    selected = value == selected, onClick = { onSelect(value) }, label = { Text(label) },
-                    leadingIcon = if (value == selected) ({ Icon(Icons.Filled.Check, null, Modifier.size(18.dp)) }) else null,
-                    modifier = Modifier.focusHighlight(MaterialTheme.shapes.small).testTag("$tag:$label"),
-                )
-            }
-        }
-    }
+    BentoSegmentedControl(
+        title = title,
+        options = options.map { BentoOption(it.first, it.second) },
+        selected = selected,
+        tag = tag,
+        supporting = detail,
+        pillTagPrefix = tag,
+        onSelect = onSelect,
+    )
 }
 
 /**
@@ -394,14 +383,24 @@ class HomeCatalogsViewModel @Inject constructor(
     fun setHero(key: String, on: Boolean) = prefs.update { it.withHero(key, on) }
 }
 
+/** State and actions for Home catalog settings, hoisted from Hilt in SettingsRoute. */
+data class HomeCatalogsHost(
+    val catalogs: List<CatalogChoice>? = null,
+    val onSetShown: (String, Boolean) -> Unit = { _, _ -> },
+    val onMove: (String, Int) -> Unit = { _, _ -> },
+    val onRename: (String, String) -> Unit = { _, _ -> },
+    val onReset: () -> Unit = {},
+    val onSetHero: (String, Boolean) -> Unit = { _, _ -> },
+)
+
 /**
  * Settings → Layout → Home layout → Hero catalogs (Nuvio's): "N of M selected", opening to every
  * catalog with a switch; at most [HomeCatalogLayout.HERO_LIMIT].
  */
 @Composable
-private fun HeroCatalogList(vm: HomeCatalogsViewModel = hiltViewModel()) {
+private fun HeroCatalogList(catalogsHost: HomeCatalogsHost) {
     val haptics = dev.yourstream.ui.core.rememberHaptics()
-    val list by vm.catalogs.collectAsStateWithLifecycle()
+    val list = catalogsHost.catalogs
     var open by remember { mutableStateOf(false) }
     val all = list.orEmpty()
     val selected = all.count { it.hero }
@@ -425,7 +424,7 @@ private fun HeroCatalogList(vm: HomeCatalogsViewModel = hiltViewModel()) {
                     Text(c.customName ?: c.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(c.addon, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                 }
-                Switch(checked = c.hero, onCheckedChange = { haptics.toggle(it); vm.setHero(c.key, it) }, enabled = canTurnOn,
+                Switch(checked = c.hero, onCheckedChange = { haptics.toggle(it); catalogsHost.onSetHero(c.key, it) }, enabled = canTurnOn,
                     modifier = Modifier.focusHighlight().testTag("hero-catalog-on:${c.key}"))
             }
         }
@@ -433,21 +432,21 @@ private fun HeroCatalogList(vm: HomeCatalogsViewModel = hiltViewModel()) {
 }
 
 @Composable
-private fun CatalogList(vm: HomeCatalogsViewModel = hiltViewModel()) {
+private fun CatalogList(catalogsHost: HomeCatalogsHost) {
     val haptics = dev.yourstream.ui.core.rememberHaptics()
-    val list by vm.catalogs.collectAsStateWithLifecycle()
+    val list = catalogsHost.catalogs
     var renaming by remember { mutableStateOf<CatalogChoice?>(null) }
     val movies = stringResource(R.string.nav_movies)
     val series = stringResource(R.string.nav_series)
     Column(Modifier.fillMaxWidth().testTag("home-catalog-list")) {
         when {
             list == null -> Text(stringResource(R.string.layout_catalogs_loading), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(16.dp))
-            list!!.isEmpty() -> Text(stringResource(R.string.layout_catalogs_none), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            list.isEmpty() -> Text(stringResource(R.string.layout_catalogs_none), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(16.dp))
             else -> {
                 Text(stringResource(R.string.layout_catalogs_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-                list!!.forEachIndexed { i, c ->
+                list.forEachIndexed { i, c ->
                     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp).testTag("home-catalog:${c.key}"), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(c.customName ?: c.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -457,16 +456,16 @@ private fun CatalogList(vm: HomeCatalogsViewModel = hiltViewModel()) {
                         IconButton(onClick = { renaming = c }, modifier = Modifier.focusHighlight().testTag("home-catalog-rename:${c.key}")) {
                             Icon(Icons.Filled.Edit, stringResource(R.string.layout_catalog_rename, c.name))
                         }
-                        IconButton(onClick = { vm.move(c.key, -1) }, enabled = i > 0, modifier = Modifier.focusHighlight().testTag("home-catalog-up:${c.key}")) {
+                        IconButton(onClick = { catalogsHost.onMove(c.key, -1) }, enabled = i > 0, modifier = Modifier.focusHighlight().testTag("home-catalog-up:${c.key}")) {
                             Icon(Icons.Filled.KeyboardArrowUp, stringResource(R.string.addons_move_up, c.name))
                         }
-                        IconButton(onClick = { vm.move(c.key, 1) }, enabled = i < list!!.lastIndex, modifier = Modifier.focusHighlight().testTag("home-catalog-down:${c.key}")) {
+                        IconButton(onClick = { catalogsHost.onMove(c.key, 1) }, enabled = i < list.lastIndex, modifier = Modifier.focusHighlight().testTag("home-catalog-down:${c.key}")) {
                             Icon(Icons.Filled.KeyboardArrowDown, stringResource(R.string.addons_move_down, c.name))
                         }
-                        Switch(checked = c.shown, onCheckedChange = { haptics.toggle(it); vm.setShown(c.key, it) }, modifier = Modifier.focusHighlight().testTag("home-catalog-shown:${c.key}"))
+                        Switch(checked = c.shown, onCheckedChange = { haptics.toggle(it); catalogsHost.onSetShown(c.key, it) }, modifier = Modifier.focusHighlight().testTag("home-catalog-shown:${c.key}"))
                     }
                 }
-                SettingRow(stringResource(R.string.layout_reset), stringResource(R.string.layout_reset_catalogs_detail), Icons.Filled.Refresh, tag = "home-catalogs-reset") { vm.reset() }
+                SettingRow(stringResource(R.string.layout_reset), stringResource(R.string.layout_reset_catalogs_detail), Icons.Filled.Refresh, tag = "home-catalogs-reset") { catalogsHost.onReset() }
             }
         }
     }
@@ -476,7 +475,7 @@ private fun CatalogList(vm: HomeCatalogsViewModel = hiltViewModel()) {
             onDismissRequest = { renaming = null },
             title = { Text(stringResource(R.string.layout_catalog_rename, c.name)) },
             text = { OutlinedTextField(text, { text = it }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("home-catalog-name")) },
-            confirmButton = { TextButton(onClick = { vm.rename(c.key, if (text.trim() == c.name) "" else text); renaming = null }, modifier = Modifier.testTag("home-catalog-name-save")) {
+            confirmButton = { TextButton(onClick = { catalogsHost.onRename(c.key, if (text.trim() == c.name) "" else text); renaming = null }, modifier = Modifier.testTag("home-catalog-name-save")) {
                 Text(stringResource(R.string.layout_save))
             } },
             dismissButton = { TextButton(onClick = { renaming = null }) { Text(stringResource(R.string.addons_delete_no)) } },
