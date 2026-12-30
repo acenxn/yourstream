@@ -70,6 +70,7 @@ fun Timeline(
     chapterMarksMs: List<Long> = emptyList(),
     /** Optional override for played track and thumb color (used by the dark-overlay player UI). */
     accentColor: Color? = null,
+    thumbColor: Color? = null,
 ) {
     val duration = durationMs.coerceAtLeast(1)
     var scrub by remember { mutableStateOf<Long?>(null) }
@@ -158,7 +159,7 @@ fun Timeline(
                 }
             }
             val thumb = (if (active) 8.dp else 6.dp).toPx()
-            drawCircle(accent, thumb, Offset(size.width * shown / duration, size.height / 2))
+            drawCircle(thumbColor ?: accent, thumb, Offset(size.width * shown / duration, size.height / 2))
             if (focused) drawCircle(Color.White, thumb, Offset(size.width * shown / duration, size.height / 2), style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
         }
         scrub?.let { s ->

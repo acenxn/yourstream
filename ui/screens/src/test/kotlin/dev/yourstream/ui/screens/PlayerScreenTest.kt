@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.doubleClick
@@ -95,7 +96,7 @@ class PlayerScreenTest {
     }
 
     @Test
-    fun nuvioControlsLockPillsSourcesAndSubtitleStyle() {
+    fun touchControlsLockSettingsSourcesAndSubtitleStyle() {
         var settings by mutableStateOf(dev.yourstream.ui.screens.settings.AppSettings())
         state = base.copy(sources = listOf(
             dev.yourstream.ui.screens.player.SourceOption(1, "1080p · Tamil", "2.1 GB · Ben.10.1080p.mkv", playing = true),
@@ -111,11 +112,12 @@ class PlayerScreenTest {
                 }
             }
         }
-        // Labelled pills and time pills, like Nuvio's.
+        // Frequent actions stay visible while source selection lives in settings.
         compose.onNodeWithTag("speed").assertTextContains("1×", substring = true)
-        compose.onNodeWithTag("subtitles").assertTextContains("Subs", substring = true)
+        compose.onNodeWithTag("subtitles").assertTextContains("Subtitles")
         compose.onNodeWithTag("audio").assertTextContains("Audio", substring = true)
         compose.onNodeWithTag("position").assertTextContains("1:00")
+        compose.onNodeWithTag("player-settings").performClick()
         compose.onNodeWithTag("sources").assertTextContains("Sources (2)")
 
         // Sources: switching to the other file.
@@ -145,6 +147,30 @@ class PlayerScreenTest {
         compose.onNodeWithTag("player-unlock").performClick()
         compose.onNodeWithTag("player-locked").assertDoesNotExist()
         compose.onNodeWithTag("play-pause").assertExists()
+    }
+
+    @Test
+    fun landscapePlayerKeepsNextVisibleAndHonorsSeekInterval() {
+        compose.setContent {
+            YourStreamTheme(WindowLayout.COMPACT) {
+                androidx.compose.runtime.CompositionLocalProvider(
+                    dev.yourstream.ui.screens.settings.LocalAppSettings provides
+                        dev.yourstream.ui.screens.settings.AppSettings(seekSeconds = 15),
+                ) {
+                    PlayerScreen(base, { actions += it }, {}, { played += it }) { Box(Modifier.fillMaxSize()) }
+                }
+            }
+        }
+        compose.onNodeWithTag("forward").assertTextContains("15").performClick()
+        assertEquals(PlayerAction.SeekBy(15_000L), actions.last())
+        compose.onNodeWithTag("rewind").performClick()
+        assertEquals(PlayerAction.SeekBy(-15_000L), actions.last())
+        compose.onNodeWithTag("next-episode").assertIsDisplayed().performClick()
+        assertEquals(episode(7), played.last())
+        compose.onNodeWithTag("previous-episode").assertDoesNotExist()
+        compose.onNodeWithTag("player-settings").performClick()
+        compose.onNodeWithTag("previous-episode").performClick()
+        assertEquals(episode(5), played.last())
     }
 
     @Test
@@ -379,18 +405,21 @@ class PlayerScreenTest {
         compose.onNodeWithTag("skip-segment").assertDoesNotExist()
 
         // Boost panel selects +50%.
+        compose.onNodeWithTag("player-settings").performClick()
         compose.onNodeWithTag("boost").performClick()
         compose.onNodeWithTag("panel:boost").assertExists()
         compose.onNodeWithTag("option:+50%").performClick()
         assertEquals(PlayerAction.SetAudioBoost(50), actions.last())
 
         // Chapters panel jumps to Act I.
+        compose.onNodeWithTag("player-settings").performClick()
         compose.onNodeWithTag("chapters").performClick()
         compose.onNodeWithTag("panel:chapters").assertExists()
         compose.onNodeWithTag("chapter:1").performClick()
         assertEquals(PlayerAction.SeekTo(90_000L), actions.last())
 
         // External player pill invokes callback.
+        compose.onNodeWithTag("player-settings").performClick()
         compose.onNodeWithTag("external-player").performClick()
         assertEquals(1, externalCalls)
 
@@ -401,7 +430,7 @@ class PlayerScreenTest {
     }
 
     @Test
-    fun unifiedStreamPlayerUsesSplitIslandsAndMapsTorrentState() {
+    fun unifiedStreamPlayerShowsQualityAndMapsTorrentState() {
         val streamState = dev.yourstream.ui.screens.addon.StreamPlayerState(
             playing = false,
             buffering = false,
@@ -460,11 +489,11 @@ class PlayerScreenTest {
         }
         compose.onNodeWithTag("stream-torrent-line").assertTextContains("18 peers · 4.2 MB/s · 12%")
         compose.onNodeWithTag("stream-torrent-status").assertTextContains("Finding peers · 18 peers", substring = true)
-        compose.onNodeWithTag("quality-badge").assertTextContains("1080p · HEVC")
-        // Duration pill toggles remaining vs total time.
-        compose.onNodeWithTag("duration").assertTextContains("−21:00")
-        compose.onNodeWithTag("duration").performClick()
+        compose.onNodeWithTag("quality-badge").assertTextContains("1080p")
+        // Tap total time to see remaining time.
         compose.onNodeWithTag("duration").assertTextContains("22:00")
+        compose.onNodeWithTag("duration").performClick()
+        compose.onNodeWithTag("duration").assertTextContains("−21:00")
         // Unified track panels work on add-on/torrent streams.
         compose.onNodeWithTag("audio").performClick()
         compose.onNodeWithTag("option:English · Stereo").performClick()

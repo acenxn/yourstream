@@ -1,4 +1,15 @@
-## What's new in 0.16.6
+## What's new in 0.16.8
+
+- The redesigned player puts play and pause in the center. The circular seek buttons show your chosen skip interval.
+- Use the bottom row for episodes, audio, subtitles and playback speed. Tap the total duration to see how much time is left.
+- Tap the gear for screen fit, rotation, volume boost, sources, chapters, the previous episode and external playback when available.
+- On supported phones, tap the picture-in-picture button during playback to keep watching in a floating window.
+
+### Earlier in 0.16.7
+
+- Updated Settings and unified the player controls for library videos and add-on streams.
+
+### Earlier in 0.16.6
 
 - **Fixed remaining Library page UI glitches:** kept `BrowseViewModel.state` cached across tab switches so the filter bar no longer disappears and shifts the grid down when returning, delivered cached paging data immediately with `Dispatchers.Main.immediate`, eliminated skeleton flickering on empty/loading states and background Room invalidations, replaced nested `BoxWithConstraints` wrappers with zero-subcomposition `PosterGridCells`, reserved caption height evenly in grids, and matched unselected `MenuChip` icon colors to label colors in Classic mode.
 - **Adaptive Floating Ink Dock with jelly physics:** upgraded `FloatingInkDock` to share Nuvio's adaptive scroll folding (`48.dp` → `64.dp` height, `58.dp` → `28.dp` side margins, `4.dp` inset, clipped label collapse with `2.dp` icon shift), RTL-aware indexing, and draggable spring-driven jelly capsule physics while preserving the Manga ink outline, hard offset shadow, solid-ink active block, and Manga Red top notch. Now also adapts in the **Settings → Layout → Navigation bar** preview.

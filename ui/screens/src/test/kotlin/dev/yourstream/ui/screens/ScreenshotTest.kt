@@ -371,6 +371,12 @@ class ScreenshotTest {
     fun phonePlayer() = playerShot("phone-player", WindowLayout.COMPACT, playerState)
 
     @Test @Config(qualifiers = "w891dp-h411dp-xxhdpi")
+    fun phonePlayerLandscape() = playerShot("phone-player-landscape", WindowLayout.COMPACT, playerState.copy(resumedFromMs = null, isPlaying = true))
+
+    @Test @Config(qualifiers = "w891dp-h411dp-xxhdpi")
+    fun phonePlayerSettings() = playerShot("phone-player-settings", WindowLayout.COMPACT, playerState.copy(resumedFromMs = null), open = "player-settings")
+
+    @Test @Config(qualifiers = "w891dp-h411dp-xxhdpi")
     fun phonePlayerStream() = playerShot(
         "phone-player-stream",
         WindowLayout.COMPACT,

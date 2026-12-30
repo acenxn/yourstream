@@ -65,8 +65,6 @@ import kotlinx.coroutines.delay
  */
 internal val GlassIslandFill = Brush.verticalGradient(listOf(Color(0xD61A1C22), Color(0xBD101115)))
 internal val GlassIslandFallback = Color(0xCC131418)
-internal val GlassSeekFill = Color(0xA6131418)
-internal val GlassHaloFill = Color.White.copy(alpha = 0.22f)
 internal val GlassSheetColor = Color(0xEB141519)
 
 @Composable
@@ -74,13 +72,6 @@ internal fun glassRimBrush(): Brush = if (LocalMangaStyle.current) {
     Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.52f), Color.White.copy(alpha = 0.42f)))
 } else {
     Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.08f)))
-}
-
-internal fun originDotColor(origin: StreamOrigin): Color = when (origin) {
-    StreamOrigin.TELEGRAM -> Color(0xFF2AABEE)
-    StreamOrigin.LOCAL -> Color(0xFF94A3B8)
-    StreamOrigin.ADDON -> Color(0xFFE2E8F0)
-    StreamOrigin.TORRENT -> Color(0xFF4ADE80)
 }
 
 /** The drawn height of a compact action inside a bottom glass island; touch target stays ≥ 48 dp. */
@@ -158,41 +149,15 @@ fun IslandAction(
     }
 }
 
-/** Frosted dark-glass capsule displaying the current position, remaining, or total duration. */
 @Composable
-fun TimePill(
-    text: String,
-    tag: String,
-    modifier: Modifier = Modifier,
-    onClick: (() -> Unit)? = null,
-) {
-    val clickableModifier = if (onClick != null) {
-        modifier
-            .heightIn(min = 36.dp)
-            .clip(CircleShape)
-            .focusHighlight(CircleShape)
-            .clickable(role = Role.Button, onClick = onClick)
-    } else {
-        modifier
-    }
-    GlassIsland(
-        modifier = clickableModifier
-            .semantics(mergeDescendants = true) {}
-            .testTag(tag),
-        shape = CircleShape,
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Medium,
-            color = Color.White,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-        )
+internal fun PlayerTime(text: String, tag: String, onClick: (() -> Unit)? = null) {
+    val modifier = if (onClick == null) Modifier else Modifier.heightIn(min = 48.dp)
+        .focusHighlight(CircleShape).clickable(role = Role.Button, onClick = onClick)
+    Box(modifier.testTag(tag).semantics(mergeDescendants = true) {}, contentAlignment = Alignment.Center) {
+        Text(text, style = MaterialTheme.typography.labelLarge, color = Color.White, maxLines = 1)
     }
 }
 
-/** The lock button inside the top utility glass island: hides every control and ignores touches. */
 @Composable
 fun LockButton(onLock: () -> Unit) {
     val haptics = dev.yourstream.ui.core.rememberHaptics()

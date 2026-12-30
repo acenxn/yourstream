@@ -1516,3 +1516,7 @@ minimises the app; add-on names are not right.
     block, so its initialiser wiped it (Kotlin initialises in order). The new test caught it.
 * Status: NEEDS REAL-DEVICE TESTING (a Windows PC: Windows key, Alt+Tab and notifications in
   fullscreen, a second monitor, the window restored after a restart).
+
+## 0.16.8 player update
+
+The shared touch player has central seek controls, a timeline with a duration toggle, a compact action row and a settings panel. TV keeps its remote controls. The debug build and 25 player and screenshot tests passed locally. Physical device checks for picture-in-picture and playback remain outstanding.

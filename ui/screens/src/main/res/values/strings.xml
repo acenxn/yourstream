@@ -81,6 +81,7 @@
     <string name="player_episodes">Episodes</string>
     <string name="player_now_playing">Now playing</string>
     <string name="player_speed">Playback speed</string>
+    <string name="player_speed_value">%1$s Speed</string>
     <string name="player_speed_normal">Normal</string>
     <string name="player_quality">Quality and format</string>
     <string name="player_info_resolution">Resolution</string>
